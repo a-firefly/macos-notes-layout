@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct NoteView: View {
+    static let minimumWidth: CGFloat = 400
+
     var body: some View {
         Text(Self.demoContent)
             .font(.system(size: 15))
@@ -10,7 +12,7 @@ struct NoteView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(24)
-            .frame(minWidth: 400, maxWidth: 800, alignment: .topLeading)
+            .frame(minWidth: Self.minimumWidth, maxWidth: 800, alignment: .topLeading)
             .background(.white)
             .overlay {
                 Rectangle()

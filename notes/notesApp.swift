@@ -14,6 +14,7 @@ struct notesApp: App {
             ContentView()
         }
         .defaultSize(width: 1200, height: 780)
+        .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unifiedCompact)
     }
 }

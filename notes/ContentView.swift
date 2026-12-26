@@ -1,105 +1,69 @@
-//
-//  ContentView.swift
-//  notes
-//
-//  Created by dev on 2026/12/26.
-//
-
 import AppKit
 import SwiftUI
 
 struct ContentView: View {
-    @State private var navigatorVisibility: NavigationSplitViewVisibility = .doubleColumn
-    @State private var isInspectorPresented = false
+    @State private var workspace = WorkspaceViewController()
     @State private var searchText = ""
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $navigatorVisibility) {
-            panelBackground
-                .navigationSplitViewColumnWidth(min: 200, ideal: 280, max: 400)
-                .accessibilityLabel("笔记导航器")
-                .accessibilityIdentifier("navigator")
-        } detail: {
-            ScrollView {
-                NoteView()
-                    .padding(.horizontal, 40)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity)
-            }
-            .frame(minWidth: 480)
-            .background(.white)
-            .accessibilityLabel("笔记正文")
-            .accessibilityIdentifier("noteBody")
-        }
-        .navigationSplitViewStyle(.balanced)
-        .inspector(isPresented: $isInspectorPresented) {
-            panelBackground
-                .inspectorColumnWidth(min: 220, ideal: 260, max: 360)
-                .accessibilityLabel("检查器")
-                .accessibilityIdentifier("inspector")
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button {} label: {
-                    Label("Previous Location", systemImage: "chevron.left")
-                }
-                .help("Previous Location")
-                .accessibilityIdentifier("previousLocation")
-
-                Rectangle()
-                    .fill(Color(nsColor: .separatorColor))
-                    .frame(width: 1, height: 14)
-
-                Button {} label: {
-                    Label("Next Location", systemImage: "chevron.right")
-                }
-                .help("Next Location")
-                .accessibilityIdentifier("nextLocation")
-                .disabled(true)
-            }
-
-            ToolbarItem(placement: .principal) {
-                ToolbarSearchField(text: $searchText)
-                    .frame(minWidth: 160, idealWidth: 240, maxWidth: 320)
-                    .frame(height: 22)
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                Button {} label: {
-                    Label("查看详情", systemImage: "info.circle")
-                }
-                .buttonStyle(.glass)
-                .padding(.trailing, 10)
-                .help("查看详情")
-                .accessibilityIdentifier("showDetails")
-            }
-            .sharedBackgroundVisibility(.hidden)
-
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    withAnimation {
-                        isInspectorPresented.toggle()
+        WorkspaceView(controller: workspace)
+            .frame(minWidth: workspace.layout.minimumContentWidth, minHeight: 480)
+            .ignoresSafeArea(.container)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        workspace.toggle(.navigator)
+                    } label: {
+                        Label(workspace.layout.navigatorVisible ? "隐藏导航器" : "显示导航器", systemImage: "sidebar.left")
                     }
-                } label: {
-                    Label(isInspectorPresented ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.right")
+                    .buttonStyle(.glass)
+                    .padding(.trailing, 6)
+                    .help(workspace.toggleHelp(.navigator))
+                    .disabled(!workspace.canToggle(.navigator))
+                    .accessibilityIdentifier("toggleNavigator")
                 }
-                .buttonStyle(.glass)
-                .help(isInspectorPresented ? "隐藏检查器" : "显示检查器")
-                .accessibilityIdentifier("toggleInspector")
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
-        .controlSize(.small)
-        .frame(minWidth: 720, minHeight: 480)
-        .preferredColorScheme(.light)
-    }
+                .sharedBackgroundVisibility(.hidden)
 
-    private var panelBackground: some View {
-        // Match the neutral gray of the navigator and inspector in UIimages.
-        Color(red: 0.925, green: 0.922, blue: 0.922)
-            .ignoresSafeArea()
+                ToolbarItem(placement: .navigation) {
+                    EditorLocationToolbar(editorLeadingX: workspace.layout.editorOriginX)
+                }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarItem(placement: .principal) {
+                    ToolbarSearchField(text: $searchText)
+                        .frame(minWidth: 160, idealWidth: 240, maxWidth: 320)
+                        .frame(height: 22)
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    Button {} label: {
+                        Label("查看详情", systemImage: "info.circle")
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.trailing, 10)
+                    .help("查看详情")
+                    .accessibilityIdentifier("showDetails")
+                }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        workspace.toggle(.inspector)
+                    } label: {
+                        Label(workspace.layout.inspectorVisible ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.right")
+                    }
+                    .buttonStyle(.glass)
+                    .help(workspace.toggleHelp(.inspector))
+                    .disabled(!workspace.canToggle(.inspector))
+                    .accessibilityIdentifier("toggleInspector")
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+            .controlSize(.small)
+            .preferredColorScheme(.light)
     }
 }
 
