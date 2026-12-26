@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var searchText = ""
 
     var body: some View {
+        let toolbar = ToolbarLayout(width: workspace.displayedContentWidth)
         WorkspaceView(controller: workspace)
             .frame(minWidth: workspace.minimumContentWidth, minHeight: 480)
             .ignoresSafeArea(.container)
@@ -25,29 +26,33 @@ struct ContentView: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
 
-                ToolbarItem(placement: .navigation) {
-                    EditorLocationToolbar(editorLeadingX: workspace.navigatorExtent)
+                if toolbar.showsHistory {
+                    ToolbarItem(placement: .navigation) {
+                        EditorLocationToolbar(editorLeadingX: workspace.navigatorExtent,
+                                              maximumLeadingSpace: toolbar.maximumLeadingSpace)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
                 }
-                .sharedBackgroundVisibility(.hidden)
 
                 ToolbarItem(placement: .principal) {
                     ToolbarSearchField(text: $searchText)
-                        .frame(minWidth: 160, idealWidth: 240, maxWidth: 320)
-                        .frame(height: 22)
+                        .frame(width: toolbar.searchWidth, height: 22)
                 }
 
-                ToolbarItem(placement: .primaryAction) {
-                    Button {} label: {
-                        Label("查看详情", systemImage: "info.circle")
+                if toolbar.showsDetails {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {} label: {
+                            Label("查看详情", systemImage: "info.circle")
+                        }
+                        .buttonStyle(.glass)
+                        .padding(.trailing, 10)
+                        .help("查看详情")
+                        .accessibilityIdentifier("showDetails")
                     }
-                    .buttonStyle(.glass)
-                    .padding(.trailing, 10)
-                    .help("查看详情")
-                    .accessibilityIdentifier("showDetails")
-                }
-                .sharedBackgroundVisibility(.hidden)
+                    .sharedBackgroundVisibility(.hidden)
 
-                ToolbarSpacer(.fixed, placement: .primaryAction)
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
 
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -65,6 +70,17 @@ struct ContentView: View {
             .controlSize(.small)
             .preferredColorScheme(.light)
     }
+}
+
+/// Keep both pane toggles and search on the toolbar before allocating space
+/// for secondary controls and alignment with the editor.
+private struct ToolbarLayout {
+    let width: CGFloat
+
+    var showsDetails: Bool { width >= 600 }
+    var showsHistory: Bool { width >= 750 }
+    var searchWidth: CGFloat { min(240, max(120, width - 450)) }
+    var maximumLeadingSpace: CGFloat { max(0, width - 770) }
 }
 
 /// A native search control that stays visible in the editor's toolbar.

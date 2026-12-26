@@ -20,11 +20,9 @@ struct WorkspaceLayout: Equatable {
     var navigatorVisible = true
     var inspectorVisible = false
 
-    var sidebarsWidth: CGFloat {
-        (navigatorVisible ? navigatorWidth + Self.dividerWidth : 0)
-            + (inspectorVisible ? inspectorWidth + Self.dividerWidth : 0)
-    }
-
+    var navigatorExtent: CGFloat { navigatorVisible ? navigatorWidth + Self.dividerWidth : 0 }
+    var inspectorExtent: CGFloat { inspectorVisible ? inspectorWidth + Self.dividerWidth : 0 }
+    var sidebarsWidth: CGFloat { navigatorExtent + inspectorExtent }
     var contentWidth: CGFloat { editorWidth + sidebarsWidth }
     var minimumContentWidth: CGFloat { Self.minimumEditorWidth + sidebarsWidth }
 

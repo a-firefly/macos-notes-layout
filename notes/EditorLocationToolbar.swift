@@ -5,11 +5,13 @@ import SwiftUI
 /// buttons and navigator toggle in their normal leading toolbar positions.
 struct EditorLocationToolbar: View {
     let editorLeadingX: CGFloat
+    let maximumLeadingSpace: CGFloat
     @State private var itemOriginX: CGFloat?
 
     private var leadingSpace: CGFloat {
         guard editorLeadingX > 0, let itemOriginX else { return 0 }
-        return max(0, editorLeadingX + 8 - itemOriginX)
+        let alignment = editorLeadingX + 8 - itemOriginX
+        return max(0, min(alignment, maximumLeadingSpace))
     }
 
     var body: some View {

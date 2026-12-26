@@ -5,6 +5,155 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct WorkspaceViewControllerTests {
+    @Test func sidebarCyclePreservesEditorScrollAndSelection() throws {
+        let editor = NSViewController()
+        let scroll = NSScrollView()
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 6_000))
+        text.string = String(repeating: "正文内容\n", count: 500)
+        scroll.documentView = text
+        editor.view = scroll
+        let controller = WorkspaceViewController(layout: WorkspaceLayout(editorWidth: 600),
+                                                  editor: editor, animationDuration: 0) { _ in
+            NSRect(x: 0, y: 0, width: 1_800, height: 1_200)
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 881, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = controller
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        let selection = NSRange(location: 110, length: 4)
+        text.setSelectedRange(selection)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 300))
+        window.displayIfNeeded()
+        let offset = scroll.contentView.bounds.minY
+        try #require(offset > 0)
+        for pane in [WorkspacePane.navigator, .inspector, .navigator, .inspector] {
+            #expect(controller.toggle(pane))
+            #expect(controller.editorView === scroll)
+            #expect(scroll.contentView.bounds.minY == offset)
+            #expect(text.selectedRange() == selection)
+        }
+    }
+
+    @Test func reattachingWorkspaceUsesNewWindowAndKeepsOtherWindowsIndependent() {
+        let first = WorkspaceFixture(editorWidth: 600)
+        let second = WorkspaceFixture(editorWidth: 480)
+        defer { second.window.close() }
+        let originalFrame = second.window.frame
+        let controller = first.controller
+        #expect(controller.toggle(.inspector))
+        first.window.contentViewController = nil
+        first.window.close()
+
+        let replacement = NSWindow(contentRect: NSRect(x: 20, y: 80, width: 1_100, height: 600),
+                                   styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        replacement.isReleasedWhenClosed = false
+        defer { replacement.close() }
+        replacement.contentViewController = controller
+        replacement.setContentSize(NSSize(width: 1_100, height: 600))
+        #expect(controller.editorView.frame.width == 558)
+        #expect(controller.toggle(.inspector))
+        #expect(replacement.frame.width == 839)
+        #expect(second.window.frame == originalFrame)
+        #expect(second.controller.editorView.frame.width == 480)
+        #expect(!second.controller.layout.inspectorVisible)
+    }
+
+    @Test func refusedWindowExpansionRollsBackAndReportsFailure() {
+        final class FixedWidthWindow: NSWindow {
+            override func setFrame(_ frame: NSRect, display: Bool, animate: Bool) {
+                guard frame.width <= self.frame.width else { return }
+                super.setFrame(frame, display: display, animate: animate)
+            }
+        }
+        let window = FixedWidthWindow(contentRect: NSRect(x: 0, y: 0, width: 761, height: 600),
+                                      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let controller = WorkspaceViewController(layout: WorkspaceLayout(editorWidth: 480),
+                                                  animationDuration: 0) { _ in
+            NSRect(x: 0, y: 0, width: 1_800, height: 1_200)
+        }
+        window.contentViewController = controller
+        #expect(!controller.toggle(.inspector))
+        #expect(!controller.layout.inspectorVisible)
+        #expect(window.contentMinSize.width == 761)
+        #expect(controller.editorView.frame.width == 480)
+        #expect(controller.canToggle(.navigator))
+    }
+
+    @Test func userChangesToWindowDuringAnimationSurviveSubsequentFrames() {
+        let fixture = WorkspaceFixture(editorWidth: 600, animationDuration: 60)
+        let window = fixture.window
+        let controller = fixture.controller
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: 50, y: 100))
+        #expect(controller.toggle(.inspector))
+        controller.advanceTransition(to: 0.4)
+        var moved = window.frame.offsetBy(dx: 50, dy: 50)
+        moved.size.height += 40
+        window.setFrame(moved, display: false)
+        controller.advanceTransition(to: 1)
+        #expect(window.frame.origin == moved.origin)
+        #expect(window.frame.height == moved.height)
+        #expect(window.frame.width == 1_142)
+        #expect(controller.editorView.frame.width == 600)
+
+        #expect(controller.toggle(.navigator))
+        controller.advanceTransition(to: 0.5)
+        window.setContentSize(NSSize(width: 900, height: 600))
+        controller.advanceTransition(to: 1)
+        #expect(!controller.isTransitioning)
+        #expect(window.frame.width == 900)
+        #expect(controller.editorView.frame.width == 639)
+    }
+
+    @Test func changingScreenSpaceLimitsExpansionButAlwaysAllowsCollapse() {
+        @MainActor final class Display { var width: CGFloat = 1_800 }
+        let display = Display()
+        let controller = WorkspaceViewController(layout: WorkspaceLayout(editorWidth: 480),
+                                                  animationDuration: 0) { _ in
+            NSRect(x: 0, y: 0, width: display.width, height: 1_200)
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 761, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = controller
+        display.width = 900
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        #expect(!controller.canToggle(.inspector))
+        #expect(!controller.toggle(.inspector))
+        display.width = 1_800
+        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+        #expect(controller.toggle(.inspector))
+        display.width = 700
+        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+        #expect(controller.canToggle(.navigator))
+        #expect(controller.canToggle(.inspector))
+        #expect(controller.toggle(.navigator))
+        #expect(window.frame.minX == 0)
+        #expect(controller.toggle(.inspector))
+        #expect(window.frame.width == 480)
+        #expect(controller.editorView.frame.width == 480)
+    }
+
+    @Test func resizingAfterDetachedToggleUsesActualWindowWidth() {
+        let controller = WorkspaceViewController(animationDuration: 0)
+        #expect(controller.toggle(.navigator))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = controller
+        for width: CGFloat in [800, 1_000, 1_200] {
+            window.setContentSize(NSSize(width: width, height: 600))
+            #expect(controller.editorView.frame.width == width)
+        }
+    }
+
     @Test func animatedPaneTransitionsKeepEditorWidthAtEveryFrame() {
         let fixture = WorkspaceFixture(editorWidth: 480, animationDuration: 60)
         defer { fixture.window.close() }
