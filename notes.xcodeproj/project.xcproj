@@ -11,6 +11,7 @@
     ],
   },
   "files": [
+    { "path": "demo.md", "target-membership": [ "notes/resources" ] },
     { "kind": "folder", "path": "notes", "target-membership": [ "notes" ] },
     { "kind": "folder", "path": "notesTests", "target-membership": [ "notesTests" ] },
     { "kind": "folder", "path": "notesUITests", "target-membership": [ "notesUITests" ] },

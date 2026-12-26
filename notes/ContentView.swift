@@ -20,9 +20,16 @@ struct ContentView: View {
                 .accessibilityLabel("笔记导航器")
                 .accessibilityIdentifier("navigator")
         } detail: {
-            Color.white
-                .accessibilityLabel("笔记正文")
-                .accessibilityIdentifier("noteBody")
+            ScrollView {
+                NoteView()
+                    .padding(.horizontal, 40)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+            }
+            .frame(minWidth: 480)
+            .background(.white)
+            .accessibilityLabel("笔记正文")
+            .accessibilityIdentifier("noteBody")
         }
         .navigationSplitViewStyle(.balanced)
         .inspector(isPresented: $isInspectorPresented) {
