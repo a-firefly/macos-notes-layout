@@ -5,8 +5,7 @@ enum WorkspacePane {
     case inspector
 }
 
-/// The editor width is independent of pane visibility. Only an explicit window
-/// resize or divider drag changes it.
+/// Toggling panes can use the editor's extra margins without reflowing the note.
 struct WorkspaceLayout: Equatable {
     static let horizontalPadding: CGFloat = 40
     static let minimumEditorWidth = NoteView.minimumWidth + 2 * horizontalPadding
@@ -19,6 +18,9 @@ struct WorkspaceLayout: Equatable {
     var inspectorWidth: CGFloat = 260
     var navigatorVisible = true
     var inspectorVisible = false
+
+    // Each pane returns only the space it used, even if the other pane closes first.
+    private(set) var consumedMargins: [WorkspacePane: CGFloat] = [:]
 
     var navigatorExtent: CGFloat { navigatorVisible ? navigatorWidth + Self.dividerWidth : 0 }
     var inspectorExtent: CGFloat { inspectorVisible ? inspectorWidth + Self.dividerWidth : 0 }
@@ -39,14 +41,28 @@ struct WorkspaceLayout: Equatable {
         case .navigator: result.navigatorVisible.toggle()
         case .inspector: result.inspectorVisible.toggle()
         }
+        if result.isVisible(pane) {
+            let spare = editorWidth - NoteView.maximumWidth - 2 * Self.horizontalPadding
+            let used = min(max(0, spare), result.sidebarsWidth - sidebarsWidth)
+            if used > 0 {
+                result.consumedMargins[pane] = used
+                result.editorWidth -= used
+            }
+        } else {
+            result.editorWidth += result.consumedMargins.removeValue(forKey: pane) ?? 0
+        }
         return result
     }
 
     mutating func resizeContent(to width: CGFloat) {
-        editorWidth = max(Self.minimumEditorWidth, width - sidebarsWidth)
+        let resized = max(Self.minimumEditorWidth, width - sidebarsWidth)
+        guard resized != editorWidth else { return }
+        editorWidth = resized
+        consumedMargins.removeAll()
     }
 
     mutating func resizePane(_ pane: WorkspacePane, translation: CGFloat) {
+        let previousWidth = editorWidth
         switch pane {
         case .navigator:
             let available = navigatorWidth + editorWidth
@@ -59,5 +75,6 @@ struct WorkspaceLayout: Equatable {
             inspectorWidth = min(maximum, max(Self.inspectorWidths.lowerBound, inspectorWidth - translation))
             editorWidth = available - inspectorWidth
         }
+        if editorWidth != previousWidth { consumedMargins.removeAll() }
     }
 }

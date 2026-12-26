@@ -7,16 +7,16 @@ import Observation
 @Observable
 final class WorkspacePaneAnimator {
     let original: WorkspaceLayout
+    private let target: WorkspaceLayout
     private let startWidth: CGFloat
-    private let endWidth: CGFloat
     @ObservationIgnored private var lastWidth: CGFloat
     @ObservationIgnored private var timer: Timer?
     private var fraction: CGFloat = 0
 
-    init(original: WorkspaceLayout, startWidth: CGFloat, endWidth: CGFloat) {
+    init(original: WorkspaceLayout, target: WorkspaceLayout, startWidth: CGFloat) {
         self.original = original
+        self.target = target
         self.startWidth = startWidth
-        self.endWidth = endWidth
         lastWidth = startWidth
     }
 
@@ -40,24 +40,39 @@ final class WorkspacePaneAnimator {
         timer = nil
     }
 
-    func interpolate(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
+    private func interpolate(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
         start + (end - start) * fraction
     }
 
+    var navigatorExtent: CGFloat { interpolate(original.navigatorExtent, target.navigatorExtent) }
+    var inspectorExtent: CGFloat { interpolate(original.inspectorExtent, target.inspectorExtent) }
+
+    // Fill the smaller window first. Once the note reaches its minimum margins,
+    // the remaining pane width moves the right edge. Closing retraces the same path.
+    var editorWidth: CGFloat {
+        let minimum = min(original.editorWidth, target.editorWidth)
+        let base = min(original.contentWidth, target.contentWidth)
+        return max(minimum, base - (navigatorExtent + inspectorExtent))
+    }
+
+    var contentWidth: CGFloat { navigatorExtent + editorWidth + inspectorExtent }
+
     enum Result { case running, completed, resized, rejected }
 
-    func advance(to progress: Double, window: NSWindow, targetWidth: CGFloat) -> Result {
+    func advance(to progress: Double, window: NSWindow) -> Result {
         // Only animate width. A user move or height change remains in effect.
         var frame = window.frame
         guard frame.width == lastWidth else { return .resized }
 
         let t = min(1, max(0, progress))
         fraction = t * t * (3 - 2 * t)
-        frame.size.width = interpolate(startWidth, endWidth)
-        window.setFrame(frame, display: false, animate: false)
+        frame.size.width = startWidth + (contentWidth - original.contentWidth)
+        if frame.width != lastWidth {
+            window.setFrame(frame, display: false, animate: false)
+        }
         lastWidth = window.frame.width
         guard t == 1 else { return .running }
-        guard abs(window.contentRect(forFrameRect: window.frame).width - targetWidth) <= 0.5 else {
+        guard abs(window.contentRect(forFrameRect: window.frame).width - target.contentWidth) <= 0.5 else {
             frame.size.width = startWidth
             window.setFrame(frame, display: false, animate: false)
             return .rejected

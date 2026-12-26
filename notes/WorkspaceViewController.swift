@@ -10,15 +10,9 @@ final class WorkspaceViewController: NSViewController {
     private var window: NSWindow? { coordinator.window }
     private var transition: WorkspacePaneAnimator?
 
-    var navigatorExtent: CGFloat {
-        guard let transition else { return layout.navigatorExtent }
-        return transition.interpolate(transition.original.navigatorExtent, layout.navigatorExtent)
-    }
-
-    private var inspectorExtent: CGFloat {
-        guard let transition else { return layout.inspectorExtent }
-        return transition.interpolate(transition.original.inspectorExtent, layout.inspectorExtent)
-    }
+    var navigatorExtent: CGFloat { transition?.navigatorExtent ?? layout.navigatorExtent }
+    private var inspectorExtent: CGFloat { transition?.inspectorExtent ?? layout.inspectorExtent }
+    private var editorWidth: CGFloat { transition?.editorWidth ?? layout.editorWidth }
 
     @ObservationIgnored private let editorController: NSViewController
     @ObservationIgnored private let navigator = WorkspacePanel(label: "笔记导航器", identifier: "navigator")
@@ -29,7 +23,7 @@ final class WorkspaceViewController: NSViewController {
     @ObservationIgnored private let animationDuration: TimeInterval
 
     var editorView: NSView { editorController.view }
-    var displayedContentWidth: CGFloat { navigatorExtent + layout.editorWidth + inspectorExtent }
+    var displayedContentWidth: CGFloat { transition?.contentWidth ?? layout.contentWidth }
     var isTransitioning: Bool { transition != nil }
     var minimumContentWidth: CGFloat {
         guard let transition else { return layout.minimumContentWidth }
@@ -70,8 +64,10 @@ final class WorkspaceViewController: NSViewController {
     func canToggle(_ pane: WorkspacePane) -> Bool {
         guard !coordinator.fullScreen, !isTransitioning else { return false }
         if layout.isVisible(pane) { return true }
-        guard let available = coordinator.availableFrameWidth else { return true }
-        return coordinator.frameWidth(for: layout.toggling(pane)) <= available
+        let target = layout.toggling(pane)
+        guard target.contentWidth > layout.contentWidth,
+              let available = coordinator.availableFrameWidth else { return true }
+        return coordinator.frameWidth(for: target) <= available
     }
 
     func toggleHelp(_ pane: WorkspacePane) -> String {
@@ -97,8 +93,7 @@ final class WorkspaceViewController: NSViewController {
             return true
         }
 
-        let animator = WorkspacePaneAnimator(original: layout, startWidth: window.frame.width,
-                                             endWidth: coordinator.frameWidth(for: target))
+        let animator = WorkspacePaneAnimator(original: layout, target: target, startWidth: window.frame.width)
         transition = animator
         layout = target
         coordinator.setMinimumWidth(minimumContentWidth)
@@ -113,9 +108,7 @@ final class WorkspaceViewController: NSViewController {
     /// Tests drive the same frames as the timer.
     func advanceTransition(to progress: Double) {
         guard let animator = transition else { return }
-        let result = window.map {
-            animator.advance(to: progress, window: $0, targetWidth: layout.contentWidth)
-        } ?? .rejected
+        let result = window.map { animator.advance(to: progress, window: $0) } ?? .rejected
         switch result {
         case .running, .completed: break
         case .rejected: layout = animator.original
@@ -163,7 +156,7 @@ final class WorkspaceViewController: NSViewController {
         let contentArea = window.map { view.convert($0.contentLayoutRect, from: nil).intersection(view.bounds) }
             ?? view.bounds
         let editorFrame = NSRect(x: navigatorExtent, y: contentArea.minY,
-                                 width: layout.editorWidth, height: contentArea.height)
+                                 width: editorWidth, height: contentArea.height)
         if editorView.frame != editorFrame { editorView.frame = editorFrame }
         inspector.isHidden = inspectorExtent <= 0
         inspectorDivider.isHidden = inspector.isHidden

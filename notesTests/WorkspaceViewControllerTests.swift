@@ -5,6 +5,65 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct WorkspaceViewControllerTests {
+    @Test func inspectorConsumesMarginsBeforeGrowingWindowAndRestoresThemOnClose() throws {
+        let fixture = WorkspaceFixture(editorWidth: 1_000, screenWidth: 1_422, animationDuration: 60)
+        defer { fixture.window.close() }
+        let controller = fixture.controller
+        let editor = controller.editorView
+        let initialFrame = fixture.window.frame
+        #expect(initialFrame.width == 1_281)
+        try #require(controller.canToggle(.inspector))
+        try #require(controller.toggle(.inspector))
+        if controller.isTransitioning {
+            #expect(editor.frame.width == 1_000)
+            controller.advanceTransition(to: 0.25)
+            #expect(fixture.contentWidth == 1_281)
+            #expect(abs(editor.frame.width - 959.21875) < 0.01)
+            #expect(controller.displayedContentWidth == 1_281)
+            controller.advanceTransition(to: 0.5)
+            #expect(editor.frame.width == 880)
+            #expect(abs(fixture.contentWidth - 1_291.5) < 1)
+            controller.advanceTransition(to: 1)
+        }
+        #expect(fixture.contentWidth == 1_422)
+        #expect(editor.frame.width == 880)
+        #expect(fixture.window.frame.minX == initialFrame.minX)
+        try #require(controller.toggle(.inspector))
+        if controller.isTransitioning {
+            controller.advanceTransition(to: 0.75)
+            #expect(fixture.contentWidth == 1_281)
+            #expect(abs(editor.frame.width - 959.21875) < 0.01)
+            controller.advanceTransition(to: 1)
+        }
+        #expect(fixture.window.frame == initialFrame)
+        #expect(editor.frame.width == 1_000)
+    }
+
+    @Test func navigatorCanOpenAtScreenEdgeWithoutGrowingWindow() throws {
+        let fixture = WorkspaceFixture(editorWidth: 1_200, screenWidth: 1_200, animationDuration: 60,
+                                       navigatorVisible: false)
+        defer { fixture.window.close() }
+        let controller = fixture.controller
+        let frame = fixture.window.frame
+        try #require(controller.toggle(.navigator))
+        if controller.isTransitioning {
+            controller.advanceTransition(to: 0.5)
+            #expect(controller.editorView.frame.minX == 140.5)
+            #expect(controller.editorView.frame.width == 1_059.5)
+            #expect(controller.displayedContentWidth == 1_200)
+            #expect(fixture.window.frame == frame)
+            controller.advanceTransition(to: 1)
+        }
+        #expect(controller.editorView.frame.minX == 281)
+        #expect(controller.editorView.frame.width == 919)
+        #expect(fixture.window.frame == frame)
+        #expect(!controller.canToggle(.inspector))
+        try #require(controller.toggle(.navigator))
+        controller.advanceTransition(to: 1)
+        #expect(controller.editorView.frame.width == 1_200)
+        #expect(fixture.window.frame == frame)
+    }
+
     @Test func sidebarCyclePreservesEditorScrollAndSelection() throws {
         let editor = NSViewController()
         let scroll = NSScrollView()
@@ -341,10 +400,11 @@ private final class WorkspaceFixture {
 
     var contentWidth: CGFloat { window.contentRect(forFrameRect: window.frame).width }
 
-    init(editorWidth: CGFloat, screenWidth: CGFloat = 3_000, animationDuration: TimeInterval = 0) {
+    init(editorWidth: CGFloat, screenWidth: CGFloat = 3_000, animationDuration: TimeInterval = 0,
+         navigatorVisible: Bool = true) {
         let editor = NSViewController()
         editor.view = probe
-        let layout = WorkspaceLayout(editorWidth: editorWidth)
+        let layout = WorkspaceLayout(editorWidth: editorWidth, navigatorVisible: navigatorVisible)
         controller = WorkspaceViewController(layout: layout, editor: editor, animationDuration: animationDuration) { _ in
             NSRect(x: 0, y: 0, width: screenWidth, height: 2_000)
         }
