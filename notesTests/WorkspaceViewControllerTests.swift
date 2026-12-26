@@ -154,7 +154,7 @@ struct WorkspaceViewControllerTests {
         }
     }
 
-    @Test func animatedPaneTransitionsKeepEditorWidthAtEveryFrame() {
+    @Test func animatedPaneTransitionsKeepLeftEdgeAndEditorWidthAtEveryFrame() {
         let fixture = WorkspaceFixture(editorWidth: 480, animationDuration: 60)
         defer { fixture.window.close() }
         fixture.window.setFrameOrigin(NSPoint(x: 500, y: 100))
@@ -163,6 +163,7 @@ struct WorkspaceViewControllerTests {
 
         for pane in [WorkspacePane.navigator, .inspector, .navigator, .inspector] {
             let originalWidth = fixture.contentWidth
+            let leftEdge = fixture.window.frame.minX
             let originalEditorX = fixture.window.frame.minX + editor.frame.minX
             #expect(fixture.controller.toggle(pane))
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -180,13 +181,17 @@ struct WorkspaceViewControllerTests {
                     #expect(editor.frame.minX == fixture.controller.navigatorExtent)
                     #expect(fixture.controller.editorView === editor)
                     #expect(fixture.window.contentMinSize.width <= fixture.contentWidth)
-                    if pane == .navigator {
-                        #expect(abs(fixture.window.frame.minX + editor.frame.minX - originalEditorX) < 1)
-                    }
+                    #expect(fixture.window.frame.minX == leftEdge)
+                    let shift = pane == .navigator ? expected - originalWidth : 0
+                    let editorX = fixture.window.frame.minX + editor.frame.minX
+                    #expect(abs(editorX - originalEditorX - shift) < 1)
                 }
                 fixture.controller.advanceTransition(to: 1)
             }
             #expect(!fixture.controller.isTransitioning)
+            #expect(fixture.window.frame.minX == leftEdge)
+            let finalShift = pane == .navigator ? fixture.contentWidth - originalWidth : 0
+            #expect(fixture.window.frame.minX + editor.frame.minX == originalEditorX + finalShift)
             #expect(fixture.contentWidth == fixture.controller.layout.contentWidth)
             #expect(fixture.window.contentMinSize.width == fixture.controller.layout.minimumContentWidth)
         }
@@ -246,16 +251,28 @@ struct WorkspaceViewControllerTests {
         #expect(fixture.probe.widthChanges.isEmpty)
     }
 
-    @Test func navigatorTogglePreservesEditorScreenPositionWhenThereIsRoom() {
-        let fixture = WorkspaceFixture(editorWidth: 480)
+    @Test func movingWindowUpdatesRoomForExpansionWithoutShiftingLeftEdge() {
+        let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 1_200)
         defer { fixture.window.close() }
-        fixture.window.setFrameOrigin(NSPoint(x: 500, y: 100))
-        let originalX = fixture.window.frame.minX + fixture.controller.editorView.frame.minX
+        let window = fixture.window
+        let controller = fixture.controller
+        window.setFrameOrigin(NSPoint(x: 400, y: 100))
+        #expect(!controller.canToggle(.inspector))
+        #expect(!controller.toggle(.inspector))
+        #expect(window.frame.minX == 400)
 
-        #expect(fixture.controller.toggle(.navigator))
-        #expect(fixture.window.frame.minX + fixture.controller.editorView.frame.minX == originalX)
-        #expect(fixture.controller.toggle(.navigator))
-        #expect(fixture.window.frame.minX + fixture.controller.editorView.frame.minX == originalX)
+        #expect(controller.toggle(.navigator))
+        #expect(window.frame.minX == 400)
+        window.setFrameOrigin(NSPoint(x: 440, y: 100))
+        #expect(!controller.canToggle(.navigator))
+        #expect(!controller.toggle(.navigator))
+        #expect(window.frame.minX == 440)
+        window.setFrameOrigin(NSPoint(x: 439, y: 100))
+        #expect(controller.canToggle(.navigator))
+        #expect(controller.toggle(.navigator))
+        #expect(window.frame.minX == 439)
+        #expect(window.frame.maxX == 1_200)
+        #expect(controller.editorView.frame.minX == 281)
     }
 
     @Test func insufficientScreenSpaceLeavesWindowAndEditorUnchanged() {

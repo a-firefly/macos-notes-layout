@@ -70,14 +70,14 @@ final class WorkspaceViewController: NSViewController {
     func canToggle(_ pane: WorkspacePane) -> Bool {
         guard !coordinator.fullScreen, !isTransitioning else { return false }
         if layout.isVisible(pane) { return true }
-        let target = layout.toggling(pane)
-        return coordinator.visibleScreen.map { target.contentWidth <= $0.width } ?? true
+        guard let available = coordinator.availableFrameWidth else { return true }
+        return coordinator.frameWidth(for: layout.toggling(pane)) <= available
     }
 
     func toggleHelp(_ pane: WorkspacePane) -> String {
         if isTransitioning { return "正在切换侧栏" }
         if coordinator.fullScreen { return "全屏模式下无法调整窗口宽度" }
-        if !canToggle(pane) { return "屏幕空间不足，无法在保持正文宽度时展开侧栏" }
+        if !canToggle(pane) { return "窗口右侧空间不足，请将窗口向左移动或缩小窗口后再展开侧栏" }
         switch pane {
         case .navigator: return layout.navigatorVisible ? "隐藏导航器" : "显示导航器"
         case .inspector: return layout.inspectorVisible ? "隐藏检查器" : "显示检查器"
@@ -97,8 +97,8 @@ final class WorkspaceViewController: NSViewController {
             return true
         }
 
-        let targetFrame = coordinator.frame(for: target, pane: pane, in: window)
-        let animator = WorkspacePaneAnimator(original: layout, frame: window.frame, target: targetFrame)
+        let animator = WorkspacePaneAnimator(original: layout, startWidth: window.frame.width,
+                                             endWidth: coordinator.frameWidth(for: target))
         transition = animator
         layout = target
         coordinator.setMinimumWidth(minimumContentWidth)

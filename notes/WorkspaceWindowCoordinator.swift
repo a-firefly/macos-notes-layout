@@ -8,7 +8,7 @@ final class WorkspaceWindowCoordinator: NSObject {
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var contentObservation: NSKeyValueObservation?
     private let screenFrame: @MainActor (NSWindow) -> NSRect?
-    private(set) var visibleScreen: NSRect?
+    private(set) var availableFrameWidth: CGFloat?
     private(set) var fullScreen = false
 
     init(screenFrame: @escaping @MainActor (NSWindow) -> NSRect?) {
@@ -29,7 +29,8 @@ final class WorkspaceWindowCoordinator: NSObject {
         contentObservation = window.observe(\.contentLayoutRect, options: [.new]) { _, _ in
             MainActor.assumeIsolated { onContentLayout() }
         }
-        for name in [NSWindow.didChangeScreenNotification, NSWindow.didEnterFullScreenNotification,
+        for name in [NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification,
+                     NSWindow.didEnterFullScreenNotification,
                      NSWindow.didExitFullScreenNotification] {
             center.addObserver(self, selector: #selector(refresh), name: name, object: window)
         }
@@ -38,8 +39,13 @@ final class WorkspaceWindowCoordinator: NSObject {
     }
 
     @objc func refresh() {
-        visibleScreen = window.flatMap(screenFrame)
         fullScreen = window?.styleMask.contains(.fullScreen) ?? false
+        guard let window, let screen = screenFrame(window) else {
+            availableFrameWidth = nil
+            return
+        }
+        // Both panes grow to the right from the window's current left edge.
+        availableFrameWidth = max(0, screen.maxX - max(screen.minX, window.frame.minX))
     }
 
     func setMinimumWidth(_ width: CGFloat) {
@@ -47,16 +53,8 @@ final class WorkspaceWindowCoordinator: NSObject {
         window.contentMinSize.width = width
     }
 
-    func frame(for target: WorkspaceLayout, pane: WorkspacePane, in window: NSWindow) -> NSRect {
-        var frame = window.frame
-        let oldWidth = frame.width
+    func frameWidth(for target: WorkspaceLayout) -> CGFloat {
         let content = NSRect(x: 0, y: 0, width: target.contentWidth, height: 0)
-        frame.size.width = window.frameRect(forContentRect: content).width
-        if pane == .navigator { frame.origin.x -= frame.width - oldWidth }
-        if let screen = visibleScreen {
-            // During a multi-step collapse the window may still be wider than the display.
-            frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
-        }
-        return frame
+        return window?.frameRect(forContentRect: content).width ?? target.contentWidth
     }
 }

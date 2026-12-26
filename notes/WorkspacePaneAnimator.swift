@@ -7,17 +7,17 @@ import Observation
 @Observable
 final class WorkspacePaneAnimator {
     let original: WorkspaceLayout
-    @ObservationIgnored private var targetFrame: NSRect
-    @ObservationIgnored private var startFrame: NSRect
-    @ObservationIgnored private var lastFrame: NSRect
+    private let startWidth: CGFloat
+    private let endWidth: CGFloat
+    @ObservationIgnored private var lastWidth: CGFloat
     @ObservationIgnored private var timer: Timer?
     private var fraction: CGFloat = 0
 
-    init(original: WorkspaceLayout, frame: NSRect, target: NSRect) {
+    init(original: WorkspaceLayout, startWidth: CGFloat, endWidth: CGFloat) {
         self.original = original
-        startFrame = frame
-        lastFrame = frame
-        targetFrame = target
+        self.startWidth = startWidth
+        self.endWidth = endWidth
+        lastWidth = startWidth
     }
 
     func start(duration: TimeInterval, tick: @escaping @MainActor (Double) -> Void) {
@@ -47,25 +47,19 @@ final class WorkspacePaneAnimator {
     enum Result { case running, completed, resized, rejected }
 
     func advance(to progress: Double, window: NSWindow, targetWidth: CGFloat) -> Result {
-        let current = window.frame
-        guard current.width == lastFrame.width else { return .resized }
+        // Only animate width. A user move or height change remains in effect.
+        var frame = window.frame
+        guard frame.width == lastWidth else { return .resized }
 
-        // Preserve independent changes to position and height while animating width.
-        let dx = current.minX - lastFrame.minX
-        startFrame.origin.x += dx
-        targetFrame.origin.x += dx
-        startFrame.origin.y = current.minY
-        startFrame.size.height = current.height
         let t = min(1, max(0, progress))
         fraction = t * t * (3 - 2 * t)
-        var frame = startFrame
-        frame.origin.x = interpolate(startFrame.minX, targetFrame.minX)
-        frame.size.width = interpolate(startFrame.width, targetFrame.width)
+        frame.size.width = interpolate(startWidth, endWidth)
         window.setFrame(frame, display: false, animate: false)
-        lastFrame = window.frame
+        lastWidth = window.frame.width
         guard t == 1 else { return .running }
-        guard abs(window.contentRect(forFrameRect: lastFrame).width - targetWidth) <= 0.5 else {
-            window.setFrame(startFrame, display: false, animate: false)
+        guard abs(window.contentRect(forFrameRect: window.frame).width - targetWidth) <= 0.5 else {
+            frame.size.width = startWidth
+            window.setFrame(frame, display: false, animate: false)
             return .rejected
         }
         return .completed
