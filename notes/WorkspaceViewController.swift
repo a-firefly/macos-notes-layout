@@ -8,6 +8,9 @@ final class WorkspaceViewController: NSViewController {
     private(set) var layout: WorkspaceLayout
     private var visibleScreen: NSRect?
     private var fullScreen = false
+    private(set) var navigatorExtent: CGFloat
+    private(set) var inspectorExtent: CGFloat
+    private var transition: PaneTransition?
 
     @ObservationIgnored private weak var window: NSWindow?
     @ObservationIgnored private let editorController: NSViewController
@@ -20,12 +23,23 @@ final class WorkspaceViewController: NSViewController {
     @ObservationIgnored private var pendingContentWidth: CGFloat?
     @ObservationIgnored private var dividerStart: WorkspaceLayout?
     @ObservationIgnored private var contentLayoutObservation: NSKeyValueObservation?
+    @ObservationIgnored private let animationDuration: TimeInterval
+    @ObservationIgnored private var animationTimer: Timer?
 
     var editorView: NSView { editorController.view }
+    var isTransitioning: Bool { transition != nil }
+    var minimumContentWidth: CGFloat {
+        guard let transition else { return layout.minimumContentWidth }
+        return min(transition.original.minimumContentWidth, layout.minimumContentWidth)
+    }
 
     init(layout: WorkspaceLayout = WorkspaceLayout(), editor: NSViewController? = nil,
+         animationDuration: TimeInterval = 0.22,
          screenFrame: @escaping (NSWindow) -> NSRect? = { $0.screen?.visibleFrame }) {
         self.layout = layout
+        self.animationDuration = animationDuration
+        navigatorExtent = layout.navigatorVisible ? layout.navigatorWidth + WorkspaceLayout.dividerWidth : 0
+        inspectorExtent = layout.inspectorVisible ? layout.inspectorWidth + WorkspaceLayout.dividerWidth : 0
         self.screenFrame = screenFrame
         editorController = editor ?? NSHostingController(rootView: NoteBodyView())
         super.init(nibName: nil, bundle: nil)
@@ -52,12 +66,13 @@ final class WorkspaceViewController: NSViewController {
     }
 
     func canToggle(_ pane: WorkspacePane) -> Bool {
-        guard !fullScreen else { return false }
+        guard !fullScreen, !isTransitioning else { return false }
         let target = layout.toggling(pane)
         return visibleScreen.map { target.contentWidth <= $0.width } ?? true
     }
 
     func toggleHelp(_ pane: WorkspacePane) -> String {
+        if isTransitioning { return "正在切换侧栏" }
         if fullScreen { return "全屏模式下无法调整窗口宽度" }
         if !canToggle(pane) { return "屏幕空间不足，无法在保持正文宽度时展开侧栏" }
         switch pane {
@@ -75,34 +90,78 @@ final class WorkspaceViewController: NSViewController {
         let originalFrame = window?.frame
         let targetFrame = window.map { windowFrame(for: target, pane: pane, window: $0) }
 
-        // The native editor view has an explicit frame throughout this transaction.
-        // Window callbacks and delayed SwiftUI sizing proposals cannot rebalance it.
+        // Each animation frame explicitly positions the same editor at its fixed
+        // width. Native resize callbacks cannot rebalance the columns in between.
         changingPanes = true
         pendingContentWidth = window == nil ? nil : target.contentWidth
-        window?.disableScreenUpdatesUntilFlush()
+        if let originalFrame, let targetFrame {
+            transition = PaneTransition(original: original, originalFrame: originalFrame,
+                                        targetFrame: targetFrame, startedAt: ProcessInfo.processInfo.systemUptime)
+        }
         layout = target
         updateMinimumWindowSize()
-        if let targetFrame, let window {
-            window.setFrame(targetFrame, display: false, animate: false)
-            let actualWidth = window.contentRect(forFrameRect: window.frame).width
-            if abs(actualWidth - target.contentWidth) > 0.5 {
-                layout = original
-                pendingContentWidth = nil
-                updateMinimumWindowSize()
-                if let originalFrame { window.setFrame(originalFrame, display: false, animate: false) }
-                applyPaneFrames()
-                changingPanes = false
-                return false
+        if transition != nil, animationDuration > 0,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self, let transition = self.transition else {
+                        timer.invalidate()
+                        return
+                    }
+                    let elapsed = ProcessInfo.processInfo.systemUptime - transition.startedAt
+                    self.advanceTransition(to: elapsed / self.animationDuration)
+                }
             }
+            animationTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        } else {
+            advanceTransition(to: 1)
+        }
+        return true
+    }
+
+    /// Progress is also driven directly in tests to inspect intermediate native frames.
+    func advanceTransition(to progress: Double) {
+        let progress = min(1, max(0, progress))
+        let eased = progress * progress * (3 - 2 * progress)
+        func interpolate(_ start: CGFloat, _ end: CGFloat) -> CGFloat { start + (end - start) * eased }
+        if let transition {
+            let original = transition.original
+            navigatorExtent = interpolate(original.navigatorVisible ? original.navigatorWidth + 1 : 0,
+                                          layout.navigatorVisible ? layout.navigatorWidth + 1 : 0)
+            inspectorExtent = interpolate(original.inspectorVisible ? original.inspectorWidth + 1 : 0,
+                                          layout.inspectorVisible ? layout.inspectorWidth + 1 : 0)
+            let start = transition.originalFrame
+            let end = transition.targetFrame
+            window?.setFrame(NSRect(x: interpolate(start.minX, end.minX), y: start.minY,
+                                    width: interpolate(start.width, end.width), height: start.height),
+                             display: false, animate: false)
+        } else {
+            navigatorExtent = layout.navigatorVisible ? layout.navigatorWidth + 1 : 0
+            inspectorExtent = layout.inspectorVisible ? layout.inspectorWidth + 1 : 0
         }
         applyPaneFrames()
+        window?.displayIfNeeded()
+        guard progress == 1 else { return }
+        animationTimer?.invalidate()
+        animationTimer = nil
+        if let transition, let window,
+           abs(window.contentRect(forFrameRect: window.frame).width - layout.contentWidth) > 0.5 {
+            layout = transition.original
+            navigatorExtent = layout.navigatorVisible ? layout.navigatorWidth + 1 : 0
+            inspectorExtent = layout.inspectorVisible ? layout.inspectorWidth + 1 : 0
+            window.setFrame(transition.originalFrame, display: false, animate: false)
+            applyPaneFrames()
+        }
+        transition = nil
         changingPanes = false
-        if abs(view.bounds.width - target.contentWidth) <= 0.5 { pendingContentWidth = nil }
-        return true
+        pendingContentWidth = abs(view.bounds.width - layout.contentWidth) <= 0.5 ? nil : layout.contentWidth
+        updateMinimumWindowSize()
     }
 
     private func attach(to newWindow: NSWindow?) {
         guard newWindow !== window else { return }
+        if isTransitioning { advanceTransition(to: 1) }
         if let window { NotificationCenter.default.removeObserver(self, name: nil, object: window) }
         contentLayoutObservation = nil
         window = newWindow
@@ -147,11 +206,11 @@ final class WorkspaceViewController: NSViewController {
         guard isViewLoaded else { return }
         let height = view.bounds.height
         var x: CGFloat = 0
-        navigator.isHidden = !layout.navigatorVisible
-        navigatorDivider.isHidden = !layout.navigatorVisible
-        if layout.navigatorVisible {
-            navigator.frame = NSRect(x: x, y: 0, width: layout.navigatorWidth, height: height)
-            x += layout.navigatorWidth
+        navigator.isHidden = navigatorExtent <= 0
+        navigatorDivider.isHidden = navigatorExtent <= 0
+        if navigatorExtent > 0 {
+            navigator.frame = NSRect(x: x, y: 0, width: max(0, navigatorExtent - 1), height: height)
+            x += navigatorExtent - 1
             navigatorDivider.frame = NSRect(x: x - 3, y: 0, width: 7, height: height)
             x += WorkspaceLayout.dividerWidth
         }
@@ -162,19 +221,19 @@ final class WorkspaceViewController: NSViewController {
         let editorFrame = NSRect(x: x, y: contentArea.minY, width: layout.editorWidth, height: contentArea.height)
         if editorView.frame != editorFrame { editorView.frame = editorFrame }
         x += layout.editorWidth
-        inspector.isHidden = !layout.inspectorVisible
-        inspectorDivider.isHidden = !layout.inspectorVisible
-        if layout.inspectorVisible {
+        inspector.isHidden = inspectorExtent <= 0
+        inspectorDivider.isHidden = inspectorExtent <= 0
+        if inspectorExtent > 0 {
             inspectorDivider.frame = NSRect(x: x - 3, y: 0, width: 7, height: height)
             x += WorkspaceLayout.dividerWidth
-            inspector.frame = NSRect(x: x, y: 0, width: layout.inspectorWidth, height: height)
+            inspector.frame = NSRect(x: x, y: 0, width: max(0, inspectorExtent - 1), height: height)
         }
     }
 
     private func updateMinimumWindowSize() {
         guard let window else { return }
         var minimum = window.contentMinSize
-        minimum.width = layout.minimumContentWidth
+        minimum.width = minimumContentWidth
         if window.contentMinSize != minimum { window.contentMinSize = minimum }
     }
 
@@ -191,12 +250,15 @@ final class WorkspaceViewController: NSViewController {
     }
 
     private func dragDivider(_ pane: WorkspacePane, recognizer: NSPanGestureRecognizer) {
+        guard !isTransitioning else { return }
         switch recognizer.state {
         case .began, .changed, .ended:
             if recognizer.state == .began { dividerStart = layout }
             guard var target = dividerStart else { return }
             target.resizePane(pane, translation: recognizer.translation(in: view).x)
             layout = target
+            navigatorExtent = layout.navigatorVisible ? layout.navigatorWidth + 1 : 0
+            inspectorExtent = layout.inspectorVisible ? layout.inspectorWidth + 1 : 0
             applyPaneFrames()
             updateMinimumWindowSize()
             if recognizer.state == .ended { dividerStart = nil }
@@ -204,6 +266,13 @@ final class WorkspaceViewController: NSViewController {
         default: break
         }
     }
+}
+
+private struct PaneTransition {
+    let original: WorkspaceLayout
+    let originalFrame: NSRect
+    let targetFrame: NSRect
+    let startedAt: TimeInterval
 }
 
 private final class WorkspaceContainer: NSView {

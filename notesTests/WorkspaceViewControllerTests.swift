@@ -5,6 +5,45 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct WorkspaceViewControllerTests {
+    @Test func animatedPaneTransitionsKeepEditorWidthAtEveryFrame() {
+        let fixture = WorkspaceFixture(editorWidth: 480, animationDuration: 60)
+        defer { fixture.window.close() }
+        fixture.window.setFrameOrigin(NSPoint(x: 500, y: 100))
+        let editor = fixture.controller.editorView
+        fixture.probe.widthChanges.removeAll()
+
+        for pane in [WorkspacePane.navigator, .inspector, .navigator, .inspector] {
+            let originalWidth = fixture.contentWidth
+            let originalEditorX = fixture.window.frame.minX + editor.frame.minX
+            #expect(fixture.controller.toggle(pane))
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                #expect(fixture.controller.isTransitioning)
+                #expect(!fixture.controller.canToggle(.navigator))
+                #expect(!fixture.controller.canToggle(.inspector))
+                #expect(!fixture.controller.toggle(pane))
+                let targetWidth = fixture.controller.layout.contentWidth
+                for progress in [0.1, 0.25, 0.5, 0.75, 0.9] {
+                    fixture.controller.advanceTransition(to: progress)
+                    let eased = progress * progress * (3 - 2 * progress)
+                    let expected = originalWidth + (targetWidth - originalWidth) * eased
+                    #expect(abs(fixture.contentWidth - expected) < 1)
+                    #expect(editor.frame.width == 480)
+                    #expect(editor.frame.minX == fixture.controller.navigatorExtent)
+                    #expect(fixture.controller.editorView === editor)
+                    #expect(fixture.window.contentMinSize.width <= fixture.contentWidth)
+                    if pane == .navigator {
+                        #expect(abs(fixture.window.frame.minX + editor.frame.minX - originalEditorX) < 1)
+                    }
+                }
+                fixture.controller.advanceTransition(to: 1)
+            }
+            #expect(!fixture.controller.isTransitioning)
+            #expect(fixture.contentWidth == fixture.controller.layout.contentWidth)
+            #expect(fixture.window.contentMinSize.width == fixture.controller.layout.minimumContentWidth)
+        }
+        #expect(fixture.probe.widthChanges.isEmpty)
+    }
+
     @Test func sidebarCyclesResizeWindowWithoutResizingOrReplacingEditor() {
         let fixture = WorkspaceFixture(editorWidth: 600)
         defer { fixture.window.close() }
@@ -136,11 +175,11 @@ private final class WorkspaceFixture {
 
     var contentWidth: CGFloat { window.contentRect(forFrameRect: window.frame).width }
 
-    init(editorWidth: CGFloat, screenWidth: CGFloat = 3_000) {
+    init(editorWidth: CGFloat, screenWidth: CGFloat = 3_000, animationDuration: TimeInterval = 0) {
         let editor = NSViewController()
         editor.view = probe
         let layout = WorkspaceLayout(editorWidth: editorWidth)
-        controller = WorkspaceViewController(layout: layout, editor: editor) { _ in
+        controller = WorkspaceViewController(layout: layout, editor: editor, animationDuration: animationDuration) { _ in
             NSRect(x: 0, y: 0, width: screenWidth, height: 2_000)
         }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: layout.contentWidth, height: 600),

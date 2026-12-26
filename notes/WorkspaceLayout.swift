@@ -27,7 +27,6 @@ struct WorkspaceLayout: Equatable {
 
     var contentWidth: CGFloat { editorWidth + sidebarsWidth }
     var minimumContentWidth: CGFloat { Self.minimumEditorWidth + sidebarsWidth }
-    var editorOriginX: CGFloat { navigatorVisible ? navigatorWidth + Self.dividerWidth : 0 }
 
     func isVisible(_ pane: WorkspacePane) -> Bool {
         switch pane {

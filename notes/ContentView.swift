@@ -7,7 +7,7 @@ struct ContentView: View {
 
     var body: some View {
         WorkspaceView(controller: workspace)
-            .frame(minWidth: workspace.layout.minimumContentWidth, minHeight: 480)
+            .frame(minWidth: workspace.minimumContentWidth, minHeight: 480)
             .ignoresSafeArea(.container)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .toolbar {
@@ -26,7 +26,7 @@ struct ContentView: View {
                 .sharedBackgroundVisibility(.hidden)
 
                 ToolbarItem(placement: .navigation) {
-                    EditorLocationToolbar(editorLeadingX: workspace.layout.editorOriginX)
+                    EditorLocationToolbar(editorLeadingX: workspace.navigatorExtent)
                 }
                 .sharedBackgroundVisibility(.hidden)
 
