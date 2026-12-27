@@ -7,19 +7,23 @@ import Observation
 final class WorkspaceWindowCoordinator: NSObject {
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var contentObservation: NSKeyValueObservation?
+    @ObservationIgnored private var onWindowEvent: ((Notification.Name) -> Void)?
+    @ObservationIgnored private var interaction: (movable: Bool, resizable: Bool)?
     private let screenFrame: @MainActor (NSWindow) -> NSRect?
     private(set) var availableFrameWidth: CGFloat?
-    private(set) var fullScreen = false
 
     init(screenFrame: @escaping @MainActor (NSWindow) -> NSRect?) {
         self.screenFrame = screenFrame
     }
 
-    func attach(to window: NSWindow?, onContentLayout: @escaping @MainActor () -> Void) {
+    func attach(to window: NSWindow?, onContentLayout: @escaping @MainActor () -> Void,
+                onWindowEvent: @escaping @MainActor (Notification.Name) -> Void) {
+        unlockInteraction()
         let center = NotificationCenter.default
         center.removeObserver(self)
         contentObservation = nil
         self.window = window
+        self.onWindowEvent = onWindowEvent
         defer { refresh() }
         guard let window else { return }
 
@@ -29,23 +33,45 @@ final class WorkspaceWindowCoordinator: NSObject {
         contentObservation = window.observe(\.contentLayoutRect, options: [.new]) { _, _ in
             MainActor.assumeIsolated { onContentLayout() }
         }
-        for name in [NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification,
-                     NSWindow.didEnterFullScreenNotification,
-                     NSWindow.didExitFullScreenNotification] {
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                     NSWindow.didChangeScreenNotification] {
             center.addObserver(self, selector: #selector(refresh), name: name, object: window)
         }
         center.addObserver(self, selector: #selector(refresh),
                            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification,
+                     NSWindow.willExitFullScreenNotification, NSWindow.didExitFullScreenNotification,
+                     NSWindow.willCloseNotification] {
+            center.addObserver(self, selector: #selector(handleWindowEvent), name: name, object: window)
+        }
+    }
+
+    @objc private func handleWindowEvent(_ event: Notification) {
+        onWindowEvent?(event.name)
     }
 
     @objc func refresh() {
-        fullScreen = window?.styleMask.contains(.fullScreen) ?? false
-        guard let window, let screen = screenFrame(window) else {
-            availableFrameWidth = nil
-            return
+        let available = window.flatMap { window in
+            screenFrame(window).map { screen in
+                max(0, screen.maxX - max(screen.minX, window.frame.minX))
+            }
         }
-        // Both panes grow to the right from the window's current left edge.
-        availableFrameWidth = max(0, screen.maxX - max(screen.minX, window.frame.minX))
+        if available != availableFrameWidth { availableFrameWidth = available }
+    }
+
+    func lockInteraction() {
+        guard let window, interaction == nil, !window.styleMask.contains(.fullScreen) else { return }
+        interaction = (window.isMovable, window.styleMask.contains(.resizable))
+        window.isMovable = false
+        if window.styleMask.contains(.resizable) { window.styleMask.remove(.resizable) }
+    }
+
+    func unlockInteraction() {
+        guard let interaction else { return }
+        self.interaction = nil
+        guard let window else { return }
+        if interaction.resizable { window.styleMask.insert(.resizable) }
+        window.isMovable = interaction.movable
     }
 
     func setMinimumWidth(_ width: CGFloat) {
@@ -53,8 +79,9 @@ final class WorkspaceWindowCoordinator: NSObject {
         window.contentMinSize.width = width
     }
 
-    func frameWidth(for target: WorkspaceLayout) -> CGFloat {
+    func fits(_ target: WorkspaceLayout) -> Bool {
+        guard let window, let availableFrameWidth else { return true }
         let content = NSRect(x: 0, y: 0, width: target.contentWidth, height: 0)
-        return window?.frameRect(forContentRect: content).width ?? target.contentWidth
+        return window.frameRect(forContentRect: content).width <= availableFrameWidth
     }
 }

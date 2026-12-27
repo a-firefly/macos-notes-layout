@@ -55,7 +55,17 @@ final class WorkspacePaneAnimator {
         return max(minimum, base - (navigatorExtent + inspectorExtent))
     }
 
-    var contentWidth: CGFloat { navigatorExtent + editorWidth + inspectorExtent }
+    var contentWidth: CGFloat {
+        if original.contentWidth == target.contentWidth { return original.contentWidth }
+        return navigatorExtent + editorWidth + inspectorExtent
+    }
+
+    func restoreWidth(in window: NSWindow) {
+        var frame = window.frame
+        guard frame.width == lastWidth, frame.width != startWidth else { return }
+        frame.size.width = startWidth
+        window.setFrame(frame, display: false, animate: false)
+    }
 
     enum Result { case running, completed, resized, rejected }
 
@@ -73,8 +83,7 @@ final class WorkspacePaneAnimator {
         lastWidth = window.frame.width
         guard t == 1 else { return .running }
         guard abs(window.contentRect(forFrameRect: window.frame).width - target.contentWidth) <= 0.5 else {
-            frame.size.width = startWidth
-            window.setFrame(frame, display: false, animate: false)
+            restoreWidth(in: window)
             return .rejected
         }
         return .completed

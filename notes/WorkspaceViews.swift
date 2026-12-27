@@ -2,6 +2,7 @@ import AppKit
 
 final class WorkspaceContainer: NSView {
     var onResize: ((NSSize) -> Void)?
+    var onWindowDetach: (() -> Void)?
     var onWindowChange: ((NSWindow?) -> Void)?
     override var isFlipped: Bool { true }
 
@@ -18,6 +19,12 @@ final class WorkspaceContainer: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         onResize?(newSize)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // Restoring .resizable after the content view is gone can zero the old window's frame.
+        if let window, window !== newWindow { onWindowDetach?() }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func viewDidMoveToWindow() {

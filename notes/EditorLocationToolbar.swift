@@ -70,6 +70,7 @@ private struct ToolbarOriginReader: NSViewRepresentable {
     final class TrackingView: NSView {
         var onChange: (CGFloat) -> Void
         private var lastOriginX: CGFloat?
+        private var reportPending = false
 
         init(onChange: @escaping (CGFloat) -> Void) {
             self.onChange = onChange
@@ -106,8 +107,12 @@ private struct ToolbarOriginReader: NSViewRepresentable {
         }
 
         func reportAfterLayout() {
+            guard !reportPending else { return }
+            reportPending = true
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.window != nil else { return }
+                guard let self else { return }
+                self.reportPending = false
+                guard self.window != nil else { return }
                 let originX = self.convert(self.bounds, to: nil).minX
                 guard self.lastOriginX.map({ abs($0 - originX) > 0.5 }) ?? true else { return }
                 self.lastOriginX = originX
