@@ -79,9 +79,25 @@ final class WorkspaceWindowCoordinator: NSObject {
         window.contentMinSize.width = width
     }
 
+    // Reserve room once at launch. Subsequent pane toggles keep the left edge fixed.
+    func reserveSpaceForInspector(_ layout: WorkspaceLayout) {
+        guard !layout.inspectorVisible, let window, !window.styleMask.contains(.fullScreen),
+              let screen = screenFrame(window) else { return }
+        let target = layout.toggling(.inspector)
+        guard target.contentWidth > layout.contentWidth else { return }
+        let x = screen.maxX - frameWidth(for: target, in: window)
+        guard x >= screen.minX, x < window.frame.minX else { return }
+        window.setFrameOrigin(NSPoint(x: x, y: window.frame.minY))
+        refresh()
+    }
+
     func fits(_ target: WorkspaceLayout) -> Bool {
         guard let window, let availableFrameWidth else { return true }
+        return frameWidth(for: target, in: window) <= availableFrameWidth
+    }
+
+    private func frameWidth(for target: WorkspaceLayout, in window: NSWindow) -> CGFloat {
         let content = NSRect(x: 0, y: 0, width: target.contentWidth, height: 0)
-        return window.frameRect(forContentRect: content).width <= availableFrameWidth
+        return window.frameRect(forContentRect: content).width
     }
 }

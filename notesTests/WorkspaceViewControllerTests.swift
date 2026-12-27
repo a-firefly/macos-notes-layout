@@ -282,6 +282,26 @@ struct WorkspaceViewControllerTests {
         #expect(replacement.frame.width == 1281)
     }
 
+    @Test func toolbarPaneBackgroundsCoverBothFullScreenTransitions() {
+        let fixture = WorkspaceFixture(editorWidth: 1_000)
+        let controller = fixture.controller
+        let window = fixture.window
+        defer { window.close() }
+        let center = NotificationCenter.default
+
+        #expect(!controller.showsToolbarPaneBackgrounds)
+        center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+        #expect(controller.showsToolbarPaneBackgrounds)
+        #expect(controller.layout.fullScreenNoteWidth == nil)
+        center.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+        #expect(controller.showsToolbarPaneBackgrounds)
+        center.post(name: NSWindow.willExitFullScreenNotification, object: window)
+        #expect(controller.showsToolbarPaneBackgrounds)
+        #expect(controller.layout.fullScreenNoteWidth == nil)
+        center.post(name: NSWindow.didExitFullScreenNotification, object: window)
+        #expect(!controller.showsToolbarPaneBackgrounds)
+    }
+
     @Test func fullScreenUsesOnlyAvailableMarginsAndRestoresWindowedLayout() throws {
         let fixture = WorkspaceFixture(editorWidth: 1200, navigatorVisible: false)
         let controller = fixture.controller
@@ -487,6 +507,34 @@ struct WorkspaceViewControllerTests {
         window.setFrame(frame, display: true)
         window.setContentSize(NSSize(width: 1161, height: 600))
         #expect(fixture.controller.canToggle(.inspector))
+    }
+
+    @Test func firstViewportMeasurementReservesSpaceForInspector() async throws {
+        let controller = WorkspaceViewController(layout: WorkspaceLayout(editorWidth: 954),
+                                                 animationDuration: 0) { _ in
+            NSRect(x: 0, y: 0, width: 1470, height: 1200)
+        }
+        let window = NSWindow(contentRect: NSRect(x: 129, y: 100, width: 1235, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = controller
+        let initial = window.frame
+        #expect(!controller.canToggle(.inspector))
+        window.orderFront(nil)
+        for _ in 0..<50 {
+            if controller.canToggle(.inspector) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let placed = window.frame
+        #expect(placed.size == initial.size)
+        #expect(placed.minY == initial.minY)
+        #expect(placed.minX == 48 - controller.layout.scrollerWidth)
+        try #require(controller.toggle(.inspector))
+        #expect(window.frame.maxX == 1470)
+        #expect(window.frame.minX == placed.minX)
+        try #require(controller.toggle(.inspector))
+        #expect(window.frame == placed)
     }
 
     @Test func movingWindowUpdatesRoomForExpansionWithoutShiftingLeftEdge() {

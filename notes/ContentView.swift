@@ -35,7 +35,10 @@ struct ContentView: View {
                 }
 
                 ToolbarItem(placement: .principal) {
-                    ToolbarSearchField(text: $searchText)
+                    ToolbarSearchField(text: $searchText,
+                                       showsPaneBackgrounds: workspace.showsToolbarPaneBackgrounds,
+                                       leftWidth: max(0, workspace.navigatorExtent - WorkspaceLayout.dividerWidth),
+                                       rightWidth: max(0, workspace.inspectorExtent - WorkspaceLayout.dividerWidth))
                         .frame(width: toolbar.searchWidth, height: 22)
                 }
 
@@ -86,9 +89,78 @@ private struct ToolbarLayout {
 /// A native search control that stays visible in the editor's toolbar.
 private struct ToolbarSearchField: NSViewRepresentable {
     @Binding var text: String
+    let showsPaneBackgrounds: Bool
+    let leftWidth: CGFloat
+    let rightWidth: CGFloat
 
-    func makeNSView(context: Context) -> NSSearchField {
-        let searchField = NSSearchField()
+    // In full screen AppKit draws an opaque bar above the workspace. Use the
+    // search field to locate its full-width toolbar ancestor after reparenting.
+    final class SearchField: NSSearchField {
+        private let left = ToolbarFill()
+        private let right = ToolbarFill()
+        private var widths: (CGFloat, CGFloat)?
+
+        func setPaneWidths(_ widths: (CGFloat, CGFloat)?) {
+            self.widths = widths
+            updateBackdrop()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateBackdrop()
+        }
+
+        override func layout() {
+            super.layout()
+            updateBackdrop()
+        }
+
+        private func updateBackdrop() {
+            guard let widths, let host = toolbarHost else {
+                left.removeFromSuperview()
+                right.removeFromSuperview()
+                return
+            }
+            left.place(in: host, x: 0, width: widths.0)
+            right.place(in: host, x: host.bounds.width - widths.1, width: widths.1)
+        }
+
+        private var toolbarHost: NSView? {
+            guard let window else { return nil }
+            var ancestor = superview
+            while let view = ancestor {
+                if view.bounds.width >= window.frame.width - 1 {
+                    // Never install fills in the window's full-height content.
+                    return view.bounds.height <= 120 ? view : nil
+                }
+                ancestor = view.superview
+            }
+            return nil
+        }
+    }
+
+    private final class ToolbarFill: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func draw(_ dirtyRect: NSRect) {
+            WorkspacePanel.background.setFill()
+            bounds.fill()
+        }
+
+        func place(in host: NSView, x: CGFloat, width: CGFloat) {
+            if superview !== host {
+                host.addSubview(self, positioned: .below, relativeTo: nil)
+            }
+            frame = NSRect(x: x, y: 0, width: width, height: host.bounds.height)
+        }
+    }
+
+    static func dismantleNSView(_ searchField: SearchField, coordinator: Coordinator) {
+        searchField.setPaneWidths(nil)
+    }
+
+    func makeNSView(context: Context) -> SearchField {
+        let searchField = SearchField()
         searchField.controlSize = .small
         searchField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         searchField.placeholderString = "搜索"
@@ -98,7 +170,8 @@ private struct ToolbarSearchField: NSViewRepresentable {
         return searchField
     }
 
-    func updateNSView(_ searchField: NSSearchField, context: Context) {
+    func updateNSView(_ searchField: SearchField, context: Context) {
+        searchField.setPaneWidths(showsPaneBackgrounds ? (leftWidth, rightWidth) : nil)
         if searchField.stringValue != text {
             searchField.stringValue = text
         }

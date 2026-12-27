@@ -10,14 +10,18 @@ final class WorkspaceViewController: NSViewController {
     private var window: NSWindow? { coordinator.window }
     private var transition: WorkspacePaneAnimator?
     private var switchingFullScreen = false
-    @ObservationIgnored private var windowedLayout: WorkspaceLayout?
+    private var windowedLayout: WorkspaceLayout?
     @ObservationIgnored private let viewport = NoteViewport()
     @ObservationIgnored private var applyingWindowFrame = false
+    @ObservationIgnored private var didPlaceWindow = false
     @ObservationIgnored private var pendingScrollerWidth: CGFloat?
     @ObservationIgnored private let reduceMotion: Bool?
 
+    // AppKit moves the toolbar to a separate window during the animation.
+    // The windowed snapshot spans both transitions, including before the editor resizes.
+    var showsToolbarPaneBackgrounds: Bool { windowedLayout != nil }
     var navigatorExtent: CGFloat { transition?.navigatorExtent ?? layout.navigatorExtent }
-    private var inspectorExtent: CGFloat { transition?.inspectorExtent ?? layout.inspectorExtent }
+    var inspectorExtent: CGFloat { transition?.inspectorExtent ?? layout.inspectorExtent }
     private var editorWidth: CGFloat { transition?.editorWidth ?? layout.editorWidth }
 
     @ObservationIgnored private let editorController: NSViewController
@@ -48,7 +52,12 @@ final class WorkspaceViewController: NSViewController {
         editorController = editor ?? NSHostingController(rootView: NoteBodyView(viewport: viewport))
         super.init(nibName: nil, bundle: nil)
         viewport.onScrollerWidthChange = { [weak self] width in
-            self?.scrollerWidthChanged(width)
+            guard let self else { return }
+            self.scrollerWidthChanged(width)
+            // The first viewport measurement includes any permanent scrollbar.
+            guard !self.didPlaceWindow, self.window != nil else { return }
+            self.didPlaceWindow = true
+            self.coordinator.reserveSpaceForInspector(self.layout)
         }
     }
 

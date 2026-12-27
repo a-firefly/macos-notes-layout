@@ -34,10 +34,12 @@ final class WorkspaceContainer: NSView {
 }
 
 final class WorkspacePanel: NSView {
+    static let background = NSColor(srgbRed: 0.925, green: 0.922, blue: 0.922, alpha: 1)
+
     init(label: String, identifier: String) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(srgbRed: 0.925, green: 0.922, blue: 0.922, alpha: 1).cgColor
+        layer?.backgroundColor = Self.background.cgColor
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(label)
