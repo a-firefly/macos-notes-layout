@@ -54,8 +54,15 @@ struct WorkspaceViewControllerTests {
         #expect(controller.editorView.frame.minX == 281)
         #expect(controller.editorView.frame.width == 919)
         #expect(fixture.window.frame == frame)
-        #expect(!controller.canToggle(.inspector))
-        try #require(controller.toggle(.navigator))
+        #expect(controller.canToggle(.inspector))
+        try #require(controller.toggle(.inspector))
+        controller.advanceTransition(to: 0.5)
+        #expect(controller.editorView.frame.width == 929)
+        #expect(fixture.window.frame == frame)
+        controller.advanceTransition(to: 1)
+        #expect(!controller.layout.navigatorVisible)
+        #expect(controller.layout.inspectorVisible)
+        try #require(controller.toggle(.inspector))
         controller.advanceTransition(to: 1)
         #expect(controller.editorView.frame.width == 1_200)
         #expect(fixture.window.frame == frame)
@@ -319,9 +326,15 @@ struct WorkspaceViewControllerTests {
         #expect(window.frame == frame)
         try #require(controller.toggle(.inspector))
         window.setContentSize(NSSize(width: 1421, height: 700))
-        #expect(!controller.canToggle(.inspector))
-        #expect(!controller.toggle(.inspector))
+        try #require(controller.toggle(.inspector))
+        #expect(controller.layout.inspectorVisible)
+        #expect(!controller.layout.navigatorVisible)
+        #expect(controller.layout.noteWidth == 800)
+        #expect(window.frame.width == 1421)
         try #require(controller.toggle(.navigator))
+        #expect(controller.layout.navigatorVisible)
+        #expect(!controller.layout.inspectorVisible)
+        #expect(controller.layout.noteWidth == 800)
         #expect(window.frame.width == 1421)
         center.post(name: NSWindow.willExitFullScreenNotification, object: window)
         window.setContentSize(NSSize(width: 1200, height: 600))
@@ -369,7 +382,7 @@ struct WorkspaceViewControllerTests {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentViewController = controller
-        display.width = 900
+        display.width = 700
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
         #expect(!controller.canToggle(.inspector))
         #expect(!controller.toggle(.inspector))
@@ -509,70 +522,95 @@ struct WorkspaceViewControllerTests {
         #expect(fixture.controller.canToggle(.inspector))
     }
 
-    @Test func firstViewportMeasurementReservesSpaceForInspector() async throws {
-        let controller = WorkspaceViewController(layout: WorkspaceLayout(editorWidth: 954),
-                                                 animationDuration: 0) { _ in
-            NSRect(x: 0, y: 0, width: 1470, height: 1200)
-        }
-        let window = NSWindow(contentRect: NSRect(x: 129, y: 100, width: 1235, height: 600),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.contentViewController = controller
-        let initial = window.frame
-        #expect(!controller.canToggle(.inspector))
-        window.orderFront(nil)
-        for _ in 0..<50 {
-            if controller.canToggle(.inspector) { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let placed = window.frame
-        #expect(placed.size == initial.size)
-        #expect(placed.minY == initial.minY)
-        #expect(placed.minX == 48 - controller.layout.scrollerWidth)
-        try #require(controller.toggle(.inspector))
-        #expect(window.frame.maxX == 1470)
-        #expect(window.frame.minX == placed.minX)
-        try #require(controller.toggle(.inspector))
-        #expect(window.frame == placed)
-    }
-
-    @Test func movingWindowUpdatesRoomForExpansionWithoutShiftingLeftEdge() {
-        let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 1_200)
-        defer { fixture.window.close() }
+    @Test func inspectorUsesMarginsThenExpandsOnBothSidesAndRestoresPosition() throws {
+        let fixture = WorkspaceFixture(editorWidth: 954, screenWidth: 1470, animationDuration: 60)
         let window = fixture.window
         let controller = fixture.controller
-        window.setFrameOrigin(NSPoint(x: 400, y: 100))
-        #expect(!controller.canToggle(.inspector))
-        #expect(!controller.toggle(.inspector))
-        #expect(window.frame.minX == 400)
-
-        #expect(controller.toggle(.navigator))
-        #expect(window.frame.minX == 400)
-        window.setFrameOrigin(NSPoint(x: 440, y: 100))
-        #expect(!controller.canToggle(.navigator))
-        #expect(!controller.toggle(.navigator))
-        #expect(window.frame.minX == 440)
-        window.setFrameOrigin(NSPoint(x: 439, y: 100))
-        #expect(controller.canToggle(.navigator))
-        #expect(controller.toggle(.navigator))
-        #expect(window.frame.minX == 439)
-        #expect(window.frame.maxX == 1_200)
-        #expect(controller.editorView.frame.minX == 281)
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: 129, y: 100))
+        let initial = window.frame
+        try #require(controller.toggle(.inspector))
+        controller.advanceTransition(to: 0.25)
+        #expect(window.frame == initial)
+        for progress in [0.5, 0.75, 1.0] {
+            controller.advanceTransition(to: progress)
+            #expect(window.frame.maxX <= 1470)
+            #expect(window.frame.minX < initial.minX)
+            #expect(controller.editorView.frame.width == 880)
+        }
+        #expect(window.frame.minX == 48)
+        #expect(window.frame.width == 1422)
+        try #require(controller.toggle(.inspector))
+        controller.advanceTransition(to: 1)
+        #expect(window.frame == initial)
+        #expect(controller.editorView.frame.width == 954)
     }
 
-    @Test func insufficientScreenSpaceLeavesWindowAndEditorUnchanged() {
-        let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 900)
+    @Test func manualMoveOverridesRestorationAfterLeftExpansion() throws {
+        let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 1200)
+        let window = fixture.window
+        let controller = fixture.controller
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: 400, y: 100))
+        try #require(controller.toggle(.inspector))
+        #expect(window.frame.minX == 178)
+        #expect(window.frame.maxX == 1200)
+        window.setFrameOrigin(NSPoint(x: 90, y: 120))
+        try #require(controller.toggle(.inspector))
+        #expect(window.frame.origin == NSPoint(x: 90, y: 120))
+        #expect(window.frame.width == 761)
+    }
+
+    @Test func multipleLeftExpansionsRestoreTheOriginalAnchorInEitherOrder() throws {
+        for first in [WorkspacePane.navigator, .inspector] {
+            let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 1200, navigatorVisible: false)
+            let window = fixture.window
+            defer { window.close() }
+            window.setFrameOrigin(NSPoint(x: 600, y: 100))
+            let initial = window.frame
+            let controller = fixture.controller
+            try #require(controller.toggle(.navigator))
+            #expect(window.frame.minX == 439)
+            try #require(controller.toggle(.inspector))
+            #expect(window.frame.minX == 178)
+            try #require(controller.toggle(first))
+            #expect(window.frame.maxX == 1200)
+            try #require(controller.toggle(first == .navigator ? .inspector : .navigator))
+            #expect(window.frame == initial)
+        }
+    }
+
+    @Test func narrowDisplaySwapsPanesInOneAnimationWithoutReflow() throws {
+        let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 900, animationDuration: 60)
         defer { fixture.window.close() }
-        let original = fixture.controller.layout
+        let controller = fixture.controller
+        let original = controller.layout
         let frame = fixture.window.frame
         fixture.probe.widthChanges.removeAll()
-
-        #expect(!fixture.controller.canToggle(.inspector))
-        #expect(!fixture.controller.toggle(.inspector))
-        #expect(fixture.controller.layout == original)
+        #expect(controller.toggleHelp(.inspector) == "显示检查器并收起导航器")
+        for pane in [WorkspacePane.inspector, .navigator] {
+            try #require(controller.toggle(pane))
+            for progress in [0.1, 0.5, 0.9, 1.0] {
+                controller.advanceTransition(to: progress)
+                #expect(controller.editorView.frame.width == 480)
+                #expect(fixture.window.frame.width <= 761)
+            }
+            #expect(controller.layout.isVisible(pane))
+            #expect(controller.layout.navigatorVisible != controller.layout.inspectorVisible)
+        }
+        #expect(controller.layout == original)
         #expect(fixture.window.frame == frame)
         #expect(fixture.probe.widthChanges.isEmpty)
+    }
+
+    @Test func singlePaneThatCannotFitLeavesNoteAndWindowUnchanged() {
+        let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 700, navigatorVisible: false)
+        defer { fixture.window.close() }
+        let frame = fixture.window.frame
+        #expect(!fixture.controller.canToggle(.inspector))
+        #expect(!fixture.controller.toggle(.inspector))
+        #expect(fixture.window.frame == frame)
+        #expect(fixture.controller.editorView.frame.width == 480)
     }
 
     @Test func dividerDraggingKeepsWindowWidthAndRespectsEditorMinimum() {

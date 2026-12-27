@@ -10,7 +10,10 @@ final class WorkspaceWindowCoordinator: NSObject {
     @ObservationIgnored private var onWindowEvent: ((Notification.Name) -> Void)?
     @ObservationIgnored private var interaction: (movable: Bool, resizable: Bool)?
     private let screenFrame: @MainActor (NSWindow) -> NSRect?
-    private(set) var availableFrameWidth: CGFloat?
+    private var visibleFrame: NSRect?
+    // Keep one preferred left edge across mixed open/close sequences. A manual
+    // move or resize establishes a new anchor instead of undoing the user's edit.
+    private var placement: (preferredX: CGFloat, frame: NSRect)?
 
     init(screenFrame: @escaping @MainActor (NSWindow) -> NSRect?) {
         self.screenFrame = screenFrame
@@ -22,6 +25,7 @@ final class WorkspaceWindowCoordinator: NSObject {
         let center = NotificationCenter.default
         center.removeObserver(self)
         contentObservation = nil
+        placement = nil
         self.window = window
         self.onWindowEvent = onWindowEvent
         defer { refresh() }
@@ -51,12 +55,8 @@ final class WorkspaceWindowCoordinator: NSObject {
     }
 
     @objc func refresh() {
-        let available = window.flatMap { window in
-            screenFrame(window).map { screen in
-                max(0, screen.maxX - max(screen.minX, window.frame.minX))
-            }
-        }
-        if available != availableFrameWidth { availableFrameWidth = available }
+        let frame = window.flatMap(screenFrame)
+        if frame != visibleFrame { visibleFrame = frame }
     }
 
     func lockInteraction() {
@@ -79,21 +79,36 @@ final class WorkspaceWindowCoordinator: NSObject {
         window.contentMinSize.width = width
     }
 
-    // Reserve room once at launch. Subsequent pane toggles keep the left edge fixed.
-    func reserveSpaceForInspector(_ layout: WorkspaceLayout) {
-        guard !layout.inspectorVisible, let window, !window.styleMask.contains(.fullScreen),
-              let screen = screenFrame(window) else { return }
-        let target = layout.toggling(.inspector)
-        guard target.contentWidth > layout.contentWidth else { return }
-        let x = screen.maxX - frameWidth(for: target, in: window)
-        guard x >= screen.minX, x < window.frame.minX else { return }
-        window.setFrameOrigin(NSPoint(x: x, y: window.frame.minY))
-        refresh()
+    private func preferredX(for frame: NSRect) -> CGFloat {
+        guard let placement, placement.frame.minX == frame.minX,
+              placement.frame.width == frame.width else { return frame.minX }
+        return placement.preferredX
     }
 
-    func fits(_ target: WorkspaceLayout) -> Bool {
-        guard let window, let availableFrameWidth else { return true }
-        return frameWidth(for: target, in: window) <= availableFrameWidth
+    func originX(for target: WorkspaceLayout) -> CGFloat {
+        guard let window else { return 0 }
+        let frame = window.frame
+        guard let visibleFrame, target.fullScreenNoteWidth == nil else { return frame.minX }
+        let width = frameWidth(for: target, in: window)
+        guard width != frame.width, width <= visibleFrame.width else { return frame.minX }
+        let preferred = preferredX(for: frame)
+        return max(visibleFrame.minX, min(preferred, visibleFrame.maxX - width))
+    }
+
+    func recordPlacement(from start: NSRect, movedExternally: Bool) {
+        guard let window, !movedExternally else {
+            placement = nil
+            return
+        }
+        let preferred = preferredX(for: start)
+        placement = window.frame.minX == preferred ? nil : (preferred, window.frame)
+    }
+
+    func fits(_ target: WorkspaceLayout, at x: CGFloat? = nil) -> Bool {
+        guard let window, let visibleFrame else { return true }
+        let width = frameWidth(for: target, in: window)
+        guard let x else { return width <= visibleFrame.width }
+        return x >= visibleFrame.minX && x + width <= visibleFrame.maxX
     }
 
     private func frameWidth(for target: WorkspaceLayout, in window: NSWindow) -> CGFloat {

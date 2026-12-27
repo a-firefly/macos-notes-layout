@@ -13,7 +13,6 @@ final class WorkspaceViewController: NSViewController {
     private var windowedLayout: WorkspaceLayout?
     @ObservationIgnored private let viewport = NoteViewport()
     @ObservationIgnored private var applyingWindowFrame = false
-    @ObservationIgnored private var didPlaceWindow = false
     @ObservationIgnored private var pendingScrollerWidth: CGFloat?
     @ObservationIgnored private let reduceMotion: Bool?
 
@@ -52,12 +51,7 @@ final class WorkspaceViewController: NSViewController {
         editorController = editor ?? NSHostingController(rootView: NoteBodyView(viewport: viewport))
         super.init(nibName: nil, bundle: nil)
         viewport.onScrollerWidthChange = { [weak self] width in
-            guard let self else { return }
-            self.scrollerWidthChanged(width)
-            // The first viewport measurement includes any permanent scrollbar.
-            guard !self.didPlaceWindow, self.window != nil else { return }
-            self.didPlaceWindow = true
-            self.coordinator.reserveSpaceForInspector(self.layout)
+            self?.scrollerWidthChanged(width)
         }
     }
 
@@ -82,21 +76,39 @@ final class WorkspaceViewController: NSViewController {
         applyPaneFrames()
     }
 
-    func canToggle(_ pane: WorkspacePane) -> Bool {
-        guard !switchingFullScreen, !isTransitioning else { return false }
-        if layout.isVisible(pane) { return true }
+    private func targetLayout(for pane: WorkspacePane) -> WorkspaceLayout? {
+        guard !switchingFullScreen, !isTransitioning else { return nil }
         let target = layout.toggling(pane)
-        if target.contentWidth <= layout.contentWidth { return true }
-        return layout.fullScreenNoteWidth == nil && coordinator.fits(target)
+        if layout.isVisible(pane) || fits(target) { return target }
+
+        // Try replacing the opposite pane atomically, keeping the same note baseline.
+        let other: WorkspacePane = pane == .navigator ? .inspector : .navigator
+        guard layout.isVisible(other) else { return nil }
+        let replacement = target.toggling(other)
+        return fits(replacement) ? replacement : nil
+    }
+
+    private func fits(_ target: WorkspaceLayout) -> Bool {
+        if layout.fullScreenNoteWidth != nil { return target.contentWidth <= layout.contentWidth }
+        return coordinator.fits(target)
+    }
+
+    func canToggle(_ pane: WorkspacePane) -> Bool {
+        targetLayout(for: pane) != nil
     }
 
     func toggleHelp(_ pane: WorkspacePane) -> String {
         if isTransitioning { return "正在切换侧栏" }
         if switchingFullScreen { return "正在切换全屏模式" }
-        if layout.fullScreenNoteWidth != nil && !canToggle(pane) {
-            return "全屏正文区域空间不足，无法在保持正文宽度时展开侧栏"
+        guard let target = targetLayout(for: pane) else {
+            return "可用空间不足，无法在保持正文宽度时展开侧栏"
         }
-        if !canToggle(pane) { return "窗口右侧空间不足，请将窗口向左移动或缩小窗口后再展开侧栏" }
+        if layout.navigatorVisible && !target.navigatorVisible && pane == .inspector {
+            return "显示检查器并收起导航器"
+        }
+        if layout.inspectorVisible && !target.inspectorVisible && pane == .navigator {
+            return "显示导航器并收起检查器"
+        }
         switch pane {
         case .navigator: return layout.navigatorVisible ? "隐藏导航器" : "显示导航器"
         case .inspector: return layout.inspectorVisible ? "隐藏检查器" : "显示检查器"
@@ -107,16 +119,16 @@ final class WorkspaceViewController: NSViewController {
     @discardableResult
     func toggle(_ pane: WorkspacePane) -> Bool {
         coordinator.refresh()
-        guard canToggle(pane) else { return false }
+        guard let target = targetLayout(for: pane) else { return false }
         loadViewIfNeeded()
-        let target = layout.toggling(pane)
         guard let window else {
             layout = target
             applyPaneFrames()
             return true
         }
 
-        let animator = WorkspacePaneAnimator(original: layout, target: target, startWidth: window.frame.width)
+        let animator = WorkspacePaneAnimator(original: layout, target: target, startFrame: window.frame,
+                                             targetX: coordinator.originX(for: target))
         transition = animator
         layout = target
         coordinator.setMinimumWidth(minimumContentWidth)
@@ -132,7 +144,8 @@ final class WorkspaceViewController: NSViewController {
     /// Tests drive the same frames as the timer.
     func advanceTransition(to progress: Double) {
         guard let animator = transition else { return }
-        if layout.contentWidth > animator.original.contentWidth && !coordinator.fits(layout) {
+        if let window, layout.contentWidth > animator.original.contentWidth,
+           !coordinator.fits(layout, at: animator.destinationX(in: window)) {
             cancelTransition(restoreWindow: true)
             return
         }
@@ -143,7 +156,11 @@ final class WorkspaceViewController: NSViewController {
         applyingWindowFrame = false
         guard transition === animator else { return }
         switch result {
-        case .running, .completed: break
+        case .running: break
+        case .completed:
+            if layout.fullScreenNoteWidth == nil {
+                coordinator.recordPlacement(from: animator.startFrame, movedExternally: animator.movedExternally)
+            }
         case .rejected: layout = animator.original
         case .resized:
             if view.bounds.width < layout.minimumContentWidth { layout = animator.original }
@@ -167,7 +184,7 @@ final class WorkspaceViewController: NSViewController {
 
     private func cancelTransition(restoreWindow: Bool) {
         guard let animator = transition else { return }
-        if restoreWindow, let window { animator.restoreWidth(in: window) }
+        if restoreWindow, let window { animator.restoreFrame(in: window) }
         layout = animator.original
         finishTransition()
         applyPaneFrames()

@@ -8,16 +8,19 @@ import Observation
 final class WorkspacePaneAnimator {
     let original: WorkspaceLayout
     private let target: WorkspaceLayout
-    private let startWidth: CGFloat
-    @ObservationIgnored private var lastWidth: CGFloat
+    let startFrame: NSRect
+    private let targetX: CGFloat
+    @ObservationIgnored private var lastFrame: NSRect
+    @ObservationIgnored private(set) var movedExternally = false
     @ObservationIgnored private var timer: Timer?
     private var fraction: CGFloat = 0
 
-    init(original: WorkspaceLayout, target: WorkspaceLayout, startWidth: CGFloat) {
+    init(original: WorkspaceLayout, target: WorkspaceLayout, startFrame: NSRect, targetX: CGFloat) {
         self.original = original
         self.target = target
-        self.startWidth = startWidth
-        lastWidth = startWidth
+        self.startFrame = startFrame
+        self.targetX = targetX
+        lastFrame = startFrame
     }
 
     func start(duration: TimeInterval, tick: @escaping @MainActor (Double) -> Void) {
@@ -48,8 +51,11 @@ final class WorkspacePaneAnimator {
     var inspectorExtent: CGFloat { interpolate(original.inspectorExtent, target.inspectorExtent) }
 
     // Fill the smaller window first. Once the note reaches its minimum margins,
-    // the remaining pane width moves the right edge. Closing retraces the same path.
+    // grow the window. Closing retraces the same path.
     var editorWidth: CGFloat {
+        if original.navigatorVisible != target.navigatorVisible && original.inspectorVisible != target.inspectorVisible {
+            return interpolate(original.editorWidth, target.editorWidth)
+        }
         let minimum = min(original.editorWidth, target.editorWidth)
         let base = min(original.contentWidth, target.contentWidth)
         return max(minimum, base - (navigatorExtent + inspectorExtent))
@@ -60,30 +66,40 @@ final class WorkspacePaneAnimator {
         return navigatorExtent + editorWidth + inspectorExtent
     }
 
-    func restoreWidth(in window: NSWindow) {
+    func destinationX(in window: NSWindow) -> CGFloat {
+        movedExternally || window.frame.minX != lastFrame.minX ? window.frame.minX : targetX
+    }
+
+    func restoreFrame(in window: NSWindow) {
         var frame = window.frame
-        guard frame.width == lastWidth, frame.width != startWidth else { return }
-        frame.size.width = startWidth
-        window.setFrame(frame, display: false, animate: false)
+        guard frame.width == lastFrame.width else { return }
+        if !movedExternally && frame.minX == lastFrame.minX { frame.origin.x = startFrame.minX }
+        frame.size.width = startFrame.width
+        if frame != window.frame { window.setFrame(frame, display: false, animate: false) }
     }
 
     enum Result { case running, completed, resized, rejected }
 
     func advance(to progress: Double, window: NSWindow) -> Result {
-        // Only animate width. A user move or height change remains in effect.
         var frame = window.frame
-        guard frame.width == lastWidth else { return .resized }
+        guard frame.width == lastFrame.width else { return .resized }
+        if frame.minX != lastFrame.minX { movedExternally = true }
 
         let t = min(1, max(0, progress))
         fraction = t * t * (3 - 2 * t)
-        frame.size.width = startWidth + (contentWidth - original.contentWidth)
-        if frame.width != lastWidth {
+        let delta = contentWidth - original.contentWidth
+        let total = target.contentWidth - original.contentWidth
+        frame.size.width = startFrame.width + delta
+        if !movedExternally, total != 0 {
+            frame.origin.x = startFrame.minX + (targetX - startFrame.minX) * (delta / total)
+        }
+        if frame != window.frame {
             window.setFrame(frame, display: false, animate: false)
         }
-        lastWidth = window.frame.width
+        lastFrame = window.frame
         guard t == 1 else { return .running }
         guard abs(window.contentRect(forFrameRect: window.frame).width - target.contentWidth) <= 0.5 else {
-            restoreWidth(in: window)
+            restoreFrame(in: window)
             return .rejected
         }
         return .completed

@@ -5,6 +5,35 @@ import XCUIAutomation
 @MainActor
 @Suite(.serialized)
 struct notesUITests {
+    @Test(arguments: ["Always", "WhenScrolling"])
+    func openingInspectorWithNavigatorPreservesRenderedNote(scrollerStyle: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleShowScrollBars", scrollerStyle]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let note = window.descendants(matching: .any)["noteView"].firstMatch
+        try #require(note.waitForExistence(timeout: 5))
+        let original = window.frame
+        let size = note.frame.size
+        let inspector = window.buttons["toggleInspector"]
+        try #require(inspector.isEnabled)
+        inspector.click()
+        try #require(inspector.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        #expect(window.groups["inspector"].exists)
+        #expect(abs(note.frame.width - size.width) < 0.01)
+        #expect(abs(note.frame.height - size.height) < 0.01)
+
+        // On a narrow display the navigator was replaced, so bring it back.
+        let restore = window.groups["navigator"].exists ? inspector : window.buttons["toggleNavigator"]
+        restore.click()
+        try #require(restore.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        #expect(window.groups["navigator"].exists)
+        #expect(abs(note.frame.width - size.width) < 0.01)
+        #expect(abs(note.frame.height - size.height) < 0.01)
+        #expect(window.frame == original)
+    }
+
     @Test func minimumWidthKeepsBothPaneButtonsAccessible() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleShowScrollBars", "WhenScrolling"]
