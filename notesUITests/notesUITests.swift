@@ -121,6 +121,41 @@ struct notesUITests {
         #expect(search.isHittable)
     }
 
+    @Test(arguments: ["navigator", "inspector"])
+    func hidingPaneAfterDraggingDividerKeepsItHidden(pane: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleShowScrollBars", "WhenScrolling"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        try #require(window.waitForExistence(timeout: 5))
+        let rightEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+        let narrower = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 900, dy: 0))
+        rightEdge.click(forDuration: 0.2, thenDragTo: narrower)
+        try #require(abs(window.frame.width - 900) <= 10)
+        let button = window.buttons[pane == "navigator" ? "toggleNavigator" : "toggleInspector"]
+        try #require(button.waitForExistence(timeout: 3))
+        let panel = window.groups[pane]
+        if pane == "inspector" {
+            button.click()
+            try #require(button.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        }
+        try #require(panel.exists)
+        let originalWidth = panel.frame.width
+        let divider = panel.coordinate(withNormalizedOffset: CGVector(dx: pane == "navigator" ? 1 : 0, dy: 0.5))
+        divider.click(forDuration: 0.2, thenDragTo: divider.withOffset(CGVector(dx: pane == "navigator" ? 10 : -10, dy: 0)))
+        try #require(abs(panel.frame.width - originalWidth - 10) <= 1)
+        button.click()
+        try #require(button.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        #expect(!panel.exists)
+        #expect(button.label == (pane == "navigator" ? "显示导航器" : "显示检查器"))
+        button.click()
+        try #require(button.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        #expect(panel.exists)
+        #expect(abs(panel.frame.width - originalWidth - 10) <= 1)
+    }
+
     @Test(arguments: ["Always", "WhenScrolling"])
     func openingInspectorWithNavigatorPreservesRenderedNote(scrollerStyle: String) throws {
         let app = XCUIApplication()

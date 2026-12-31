@@ -89,7 +89,10 @@ final class WorkspacePaneAnimator {
         fraction = t * t * (3 - 2 * t)
         let delta = contentWidth - original.contentWidth
         let total = target.contentWidth - original.contentWidth
-        frame.size.width = startFrame.width + delta
+        // AppKit can round a fractional content width up to a whole point.
+        // Use absolute geometry so that rounding from the previous transition
+        // does not accumulate in the next open/close cycle.
+        frame.size.width = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: contentWidth, height: 0)).width
         if !movedExternally, total != 0 {
             frame.origin.x = startFrame.minX + (targetX - startFrame.minX) * (delta / total)
         }
@@ -98,7 +101,7 @@ final class WorkspacePaneAnimator {
         }
         lastFrame = window.frame
         guard t == 1 else { return .running }
-        guard abs(window.contentRect(forFrameRect: window.frame).width - target.contentWidth) <= 0.5 else {
+        guard abs(window.contentRect(forFrameRect: window.frame).width - target.contentWidth) <= 1 else {
             restoreFrame(in: window)
             return .rejected
         }

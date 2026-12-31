@@ -634,6 +634,43 @@ struct WorkspaceViewControllerTests {
         #expect(target?.acceptsFirstMouse(for: nil) == true)
     }
 
+    @Test(arguments: [WorkspacePane.navigator, .inspector], [10.0, 10.25, 10.5, 10.75])
+    func hidingPaneAfterDividerDragKeepsItHidden(pane: WorkspacePane, distance: Double) throws {
+        let fixture = WorkspaceFixture(editorWidth: 600, animationDuration: 60)
+        defer { fixture.window.close() }
+        let controller = fixture.controller
+        if pane == .inspector {
+            try #require(controller.toggle(.inspector))
+            controller.advanceTransition(to: 1)
+        }
+        let x = pane == .navigator ? controller.navigatorExtent - 1 : controller.editorView.frame.maxX
+        let divider = try #require(controller.view.hitTest(NSPoint(x: x, y: 300)) as? WorkspaceDivider)
+        let drag = DividerDrag()
+        drag.phase = .began
+        divider.onDrag?(drag)
+        drag.offset = pane == .navigator ? distance : -distance
+        drag.phase = .changed
+        divider.onDrag?(drag)
+        drag.phase = .ended
+        divider.onDrag?(drag)
+        let resized = controller.layout
+        let originalFrame = fixture.window.frame
+        let editorWidth = controller.editorView.frame.width
+        // Repeated cycles catch rounding carried from one transition to the next.
+        for _ in 0..<3 {
+            try #require(controller.toggle(pane))
+            for progress in [0.0, 0.25, 0.5, 0.75, 1] { controller.advanceTransition(to: progress) }
+            #expect(!controller.layout.isVisible(pane))
+            #expect(!controller.isTransitioning)
+            #expect(abs(fixture.contentWidth - controller.layout.contentWidth) <= 1)
+            #expect(controller.editorView.frame.width == editorWidth)
+            try #require(controller.toggle(pane))
+            for progress in [0.0, 0.25, 0.5, 0.75, 1] { controller.advanceTransition(to: progress) }
+            #expect(controller.layout == resized)
+            #expect(fixture.window.frame == originalFrame)
+        }
+    }
+
     @Test func paneBackgroundsExtendThroughTitlebarWhileEditorStaysBelowIt() throws {
         let fixture = WorkspaceFixture(editorWidth: 600)
         defer { fixture.window.close() }
@@ -655,6 +692,17 @@ struct WorkspaceViewControllerTests {
         #expect(inspector.frame.height == container.bounds.height)
         #expect(fixture.controller.editorView.frame.width == 600)
     }
+}
+
+@MainActor
+private final class DividerDrag: NSPanGestureRecognizer {
+    var phase: NSGestureRecognizer.State = .possible
+    var offset: CGFloat = 0
+    override var state: NSGestureRecognizer.State {
+        get { phase }
+        set { phase = newValue }
+    }
+    override func translation(in view: NSView?) -> NSPoint { NSPoint(x: offset, y: 0) }
 }
 
 @MainActor
