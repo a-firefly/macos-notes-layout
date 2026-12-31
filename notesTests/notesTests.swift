@@ -67,6 +67,41 @@ struct WorkspaceLayoutTests {
         #expect(opened.toggling(.navigator).toggling(.navigator) == opened)
     }
 
+    @Test(arguments: [0.0, 17.0], [880.0, 881.0])
+    func wideningAtFullNoteBoundaryPreservesExpansion(gutter: Double, base: Double) {
+        let width = CGFloat(base + gutter)
+        var layout = WorkspaceLayout(editorWidth: width, navigatorVisible: false, scrollerWidth: gutter)
+        layout = layout.toggling(.inspector)
+        layout.resizeContent(to: layout.contentWidth + 1)
+        #expect(layout.toggling(.inspector).contentWidth == width + 1)
+    }
+
+    @Test func reopeningAfterManualResizeUsesFreedMargins() {
+        var layout = WorkspaceLayout(editorWidth: 1000, navigatorVisible: false)
+            .toggling(.navigator).toggling(.inspector)
+        layout.resizeContent(to: 1622)
+        let one = layout.toggling(.inspector)
+        #expect(one.contentWidth == 1361)
+        #expect(one.toggling(.inspector).contentWidth == 1422)
+        let closed = one.toggling(.navigator)
+        #expect(closed.contentWidth == 1200)
+        #expect(closed.toggling(.navigator).contentWidth == 1200)
+    }
+
+    @Test func fullScreenGutterCannotGrowWindow() {
+        var layout = WorkspaceLayout(editorWidth: 482, inspectorVisible: true)
+        layout.enterFullScreen(width: 1024)
+        layout.updateScrollerWidth(15)
+        #expect(layout.contentWidth == 1024)
+        #expect(layout.editorWidth >= 495)
+        #expect(layout.navigatorVisible)
+        #expect(!layout.inspectorVisible)
+        #expect(layout.toggling(.navigator).contentWidth == 1024)
+        layout.resizeContent(to: 700)
+        #expect(!layout.navigatorVisible)
+        #expect(layout.contentWidth == 700)
+    }
+
     @Test func scrollGutterChangesMinimumAndExpansionThresholds() {
         for gutter: CGFloat in [0, 13, 17] {
             let layout = WorkspaceLayout(editorWidth: 1000, navigatorVisible: false, scrollerWidth: gutter)

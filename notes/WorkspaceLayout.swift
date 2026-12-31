@@ -21,12 +21,12 @@ struct WorkspaceLayout: Equatable {
     private var widthWithoutPanes: CGFloat = 0
     private(set) var fullScreenNoteWidth: CGFloat?
 
-    // A user can widen an already expanded window. Preserve that visible width
-    // until a pane that required the expansion closes.
+    // Preserve the manually sized reader under the panes present at resize.
+    // A newly opened pane can still use spare margins first.
     private struct ManualExpansion: Equatable {
-        let width: CGFloat
-        let navigator: Bool
-        let inspector: Bool
+        let editorWidth: CGFloat
+        var navigator: Bool
+        var inspector: Bool
     }
     private var manualExpansion: ManualExpansion?
 
@@ -48,9 +48,16 @@ struct WorkspaceLayout: Equatable {
     var minimumContentWidth: CGFloat { minimumEditorWidth + sidebarsWidth }
     var noteWidth: CGFloat { fullScreenNoteWidth ?? min(Self.noteWidths.upperBound, widthWithoutPanes - overhead) }
     var contentWidth: CGFloat {
-        max(widthWithoutPanes, noteWidth + overhead + sidebarsWidth, manualExpansion?.width ?? 0)
+        if fullScreenNoteWidth != nil { return widthWithoutPanes }
+        let required = max(widthWithoutPanes, noteWidth + overhead + sidebarsWidth)
+        guard let expansion = manualExpansion else { return required }
+        let retained = expansion.editorWidth
+            + (expansion.navigator ? navigatorExtent : 0)
+            + (expansion.inspector ? inspectorExtent : 0)
+        return max(required, retained)
     }
     var editorWidth: CGFloat { contentWidth - sidebarsWidth }
+    var fitsFullScreen: Bool { editorWidth >= noteWidth + overhead }
 
     func isVisible(_ pane: WorkspacePane) -> Bool {
         switch pane {
@@ -65,9 +72,12 @@ struct WorkspaceLayout: Equatable {
         case .navigator: result.navigatorVisible.toggle()
         case .inspector: result.inspectorVisible.toggle()
         }
-        if let expansion = manualExpansion,
-           (expansion.navigator && !result.navigatorVisible) || (expansion.inspector && !result.inspectorVisible) {
-            result.manualExpansion = nil
+        // Release only the closed pane's share. Reopening it must consume
+        // any spare margins before asking the window to grow again.
+        if var expansion = manualExpansion {
+            expansion.navigator = expansion.navigator && result.navigatorVisible
+            expansion.inspector = expansion.inspector && result.inspectorVisible
+            result.manualExpansion = expansion.navigator || expansion.inspector ? expansion : nil
         }
         return result
     }
@@ -76,11 +86,17 @@ struct WorkspaceLayout: Equatable {
     // At maximum note width the freed space can instead become margins.
     private mutating func setBaseline(contentWidth width: CGFloat) {
         manualExpansion = nil
-        let editor = max(minimumEditorWidth, width - sidebarsWidth)
-        if fullScreenNoteWidth != nil {
-            widthWithoutPanes = editor + sidebarsWidth
-            fullScreenNoteWidth = min(Self.noteWidths.upperBound, editor - overhead)
+        if let previousNote = fullScreenNoteWidth {
+            // A display or scrollbar change can invalidate the current combination.
+            // Never ask a full-screen window to expand or overwrite saved pane widths.
+            widthWithoutPanes = width
+            let needsSpace = width < minimumContentWidth
+            if needsSpace { inspectorVisible = false }
+            if width < minimumContentWidth { navigatorVisible = false }
+            let limit = needsSpace ? previousNote : Self.noteWidths.upperBound
+            fullScreenNoteWidth = max(Self.noteWidths.lowerBound, min(limit, width - sidebarsWidth - overhead))
         } else {
+            let editor = max(minimumEditorWidth, width - sidebarsWidth)
             widthWithoutPanes = editor >= Self.noteWidths.upperBound + overhead ? editor + sidebarsWidth : editor
         }
     }
@@ -94,11 +110,12 @@ struct WorkspaceLayout: Equatable {
         let previous = contentWidth
         guard width != previous else { return }
         let fullNote = Self.noteWidths.upperBound + overhead
-        if fullScreenNoteWidth == nil, widthWithoutPanes > fullNote, previous > widthWithoutPanes,
+        if fullScreenNoteWidth == nil, widthWithoutPanes >= fullNote, previous > widthWithoutPanes,
            width - sidebarsWidth >= fullNote {
             // Keep the part originally paid for by margins, even for a 1pt resize.
             widthWithoutPanes += width - previous
-            manualExpansion = ManualExpansion(width: width, navigator: navigatorVisible, inspector: inspectorVisible)
+            manualExpansion = ManualExpansion(editorWidth: width - sidebarsWidth,
+                                              navigator: navigatorVisible, inspector: inspectorVisible)
         } else {
             setBaseline(contentWidth: width)
         }

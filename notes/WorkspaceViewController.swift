@@ -61,7 +61,9 @@ final class WorkspaceViewController: NSViewController {
 
     override func loadView() {
         let container = WorkspaceContainer(frame: NSRect(x: 0, y: 0, width: layout.contentWidth, height: 600))
-        container.onResize = { [weak self] in self?.containerResized(to: $0) }
+        container.onResize = { [weak self] size, widthChanged in
+            self?.containerResized(to: size, widthChanged: widthChanged)
+        }
         container.onWindowDetach = { [weak self] in self?.coordinator.unlockInteraction() }
         container.onWindowChange = { [weak self] in self?.attach(to: $0) }
         view = container
@@ -89,7 +91,7 @@ final class WorkspaceViewController: NSViewController {
     }
 
     private func fits(_ target: WorkspaceLayout) -> Bool {
-        if layout.fullScreenNoteWidth != nil { return target.contentWidth <= layout.contentWidth }
+        if layout.fullScreenNoteWidth != nil { return target.fitsFullScreen }
         return coordinator.fits(target)
     }
 
@@ -184,8 +186,14 @@ final class WorkspaceViewController: NSViewController {
 
     private func cancelTransition(restoreWindow: Bool) {
         guard let animator = transition else { return }
-        if restoreWindow, let window { animator.restoreFrame(in: window) }
         layout = animator.original
+        if restoreWindow, let window {
+            if animator.wasResizedExternally(in: window) {
+                layout.resizeContent(to: view.bounds.width)
+            } else {
+                animator.restoreFrame(in: window)
+            }
+        }
         finishTransition()
         applyPaneFrames()
     }
@@ -213,7 +221,7 @@ final class WorkspaceViewController: NSViewController {
             windowedLayout = layout
             layout.enterFullScreen(width: view.bounds.width)
         }
-        containerResized(to: view.bounds.size)
+        containerResized(to: view.bounds.size, widthChanged: true)
         coordinator.setMinimumWidth(minimumContentWidth)
     }
 
@@ -253,15 +261,19 @@ final class WorkspaceViewController: NSViewController {
         }
         guard width != layout.scrollerWidth else { return }
         windowedLayout?.updateScrollerWidth(width)
+        // Drag translations are absolute from .began. Keep the snapshot's
+        // gutter current so .changed and .ended cannot undo this measurement.
+        dividerStart?.updateScrollerWidth(width)
         layout.updateScrollerWidth(width)
         coordinator.setMinimumWidth(minimumContentWidth)
         applyPaneFrames()
     }
 
-    private func containerResized(to size: NSSize) {
+    private func containerResized(to size: NSSize, widthChanged: Bool) {
         guard size.width > 0, window != nil, !applyingWindowFrame else { return }
-        if !isTransitioning, !switchingFullScreen, size.width != layout.contentWidth {
+        if widthChanged, !isTransitioning, !switchingFullScreen {
             layout.resizeContent(to: size.width)
+            coordinator.setMinimumWidth(minimumContentWidth)
         }
         applyPaneFrames()
     }

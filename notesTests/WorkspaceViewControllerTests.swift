@@ -68,40 +68,126 @@ struct WorkspaceViewControllerTests {
         #expect(fixture.window.frame == frame)
     }
 
+    private func findScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for child in view.subviews {
+            if let scroll = findScrollView(in: child) { return scroll }
+        }
+        return nil
+    }
+
+    private func makeReadingWindow(_ controller: WorkspaceViewController) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: controller.layout.contentWidth, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        window.orderFront(nil)
+        window.layoutIfNeeded()
+        controller.editorView.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    @Test func renderedNoteKeepsSelectionAndScrollAcrossPaneChanges() async throws {
+        let controller = WorkspaceViewController(animationDuration: 0) { _ in
+            NSRect(x: 0, y: 0, width: 1800, height: 1200)
+        }
+        let window = makeReadingWindow(controller)
+        defer { window.close() }
+        let scroll = try #require(findScrollView(in: controller.editorView))
+        let document = try #require(scroll.documentView)
+        // Hit the first line of the real SwiftUI Text, without relying on
+        // SwiftUI's private view classes or changing the system clipboard.
+        let location = document.convert(NSPoint(x: (document.bounds.width - 800) / 2 + 50, y: 40), to: nil)
+        let text = try #require(window.contentView?.hitTest(location))
+        try #require(window.makeFirstResponder(text))
+        let range = NSRange(location: 2, length: 6)
+        text.setAccessibilitySelectedTextRange(range)
+        let selected = try #require(text.accessibilitySelectedText())
+        try #require(!selected.isEmpty)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 300))
+        try #require(scroll.contentView.bounds.minY == 300)
+        for pane in [WorkspacePane.inspector, .navigator, .inspector, .navigator] {
+            try #require(controller.toggle(pane))
+            await Task.yield()
+            window.layoutIfNeeded()
+            controller.editorView.layoutSubtreeIfNeeded()
+            #expect(text.window === window)
+            #expect(text.accessibilitySelectedTextRange() == range)
+            #expect(text.accessibilitySelectedText() == selected)
+            #expect(scroll.contentView.bounds.minY == 300)
+        }
+    }
+
+    private func setStyle(_ style: NSScroller.Style, on scroll: NSScrollView,
+                          in controller: WorkspaceViewController) async throws {
+        scroll.scrollerStyle = style
+        scroll.hasVerticalScroller = true
+        scroll.tile()
+        for _ in 0..<50 {
+            try await Task.sleep(for: .milliseconds(10))
+            if controller.layout.scrollerWidth == scroll.bounds.width - scroll.contentSize.width { break }
+        }
+        let gutter = scroll.bounds.width - scroll.contentSize.width
+        try #require(style == .legacy ? gutter > 0 : gutter == 0)
+        try #require(controller.layout.scrollerWidth == gutter)
+    }
+
+    @Test func scrollerChangeDuringDividerDragUpdatesSnapshot() async throws {
+        let controller = WorkspaceViewController(animationDuration: 0)
+        let window = makeReadingWindow(controller)
+        defer { window.close() }
+        let scroll = try #require(findScrollView(in: controller.editorView))
+        // Drive a divider gesture across a real clip-view gutter change.
+        try await setStyle(.overlay, on: scroll, in: controller)
+        let point = NSPoint(x: controller.navigatorExtent - 1, y: 300)
+        let divider = try #require(controller.view.hitTest(point) as? WorkspaceDivider)
+        let drag = DividerDrag()
+        drag.phase = .began
+        divider.onDrag?(drag)
+        try await setStyle(.legacy, on: scroll, in: controller)
+        drag.offset = 10
+        drag.phase = .ended
+        divider.onDrag?(drag)
+        #expect(controller.layout.scrollerWidth == scroll.bounds.width - scroll.contentSize.width)
+    }
+
+    @Test func fullScreenGutterChangePreservesWindowAndRestoresPanes() async throws {
+        let layout = WorkspaceLayout(editorWidth: 658, inspectorVisible: true)
+        let controller = WorkspaceViewController(layout: layout, animationDuration: 0)
+        let window = makeReadingWindow(controller)
+        defer { window.close() }
+        let scroll = try #require(findScrollView(in: controller.editorView))
+        try await setStyle(.overlay, on: scroll, in: controller)
+        let center = NotificationCenter.default
+        center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+        window.setContentSize(NSSize(width: 1024, height: 600))
+        center.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+        try #require(controller.layout.inspectorVisible)
+        try await setStyle(.legacy, on: scroll, in: controller)
+        #expect(!controller.layout.inspectorVisible)
+        #expect(controller.layout.navigatorVisible)
+        #expect(controller.layout.contentWidth == 1024)
+        #expect(window.contentMinSize.width <= 1024)
+        try #require(controller.toggle(.navigator))
+        #expect(window.frame.width == 1024)
+        center.post(name: NSWindow.willExitFullScreenNotification, object: window)
+        window.setContentSize(NSSize(width: 1200, height: 600))
+        center.post(name: NSWindow.didExitFullScreenNotification, object: window)
+        #expect(controller.layout.navigatorVisible)
+        #expect(controller.layout.inspectorVisible)
+        #expect(controller.layout.contentWidth == 1200)
+    }
+
     @Test func changingScrollerStyleKeepsActualViewportAndScrollPositionDuringAnimation() async throws {
         let controller = WorkspaceViewController(layout: WorkspaceLayout(editorWidth: 1000),
                                                  animationDuration: 60, reduceMotion: false) { _ in
             NSRect(x: 0, y: 0, width: 1800, height: 1200)
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1281, height: 600),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeReadingWindow(controller)
         defer { window.close() }
-        window.contentViewController = controller
-        window.orderFront(nil)
-
-        func findScrollView(in view: NSView) -> NSScrollView? {
-            if let scroll = view as? NSScrollView { return scroll }
-            for child in view.subviews {
-                if let scroll = findScrollView(in: child) { return scroll }
-            }
-            return nil
-        }
-
-        window.layoutIfNeeded()
-        controller.editorView.layoutSubtreeIfNeeded()
         let scroll = try #require(findScrollView(in: controller.editorView))
         for style in [NSScroller.Style.legacy, .overlay] {
-            scroll.scrollerStyle = style
-            scroll.hasVerticalScroller = true
-            scroll.tile()
-            for _ in 0..<50 {
-                try await Task.sleep(for: .milliseconds(10))
-                if controller.layout.scrollerWidth == scroll.bounds.width - scroll.contentSize.width { break }
-            }
-            let gutter = scroll.bounds.width - scroll.contentSize.width
-            try #require(style == .legacy ? gutter > 0 : gutter == 0)
-            try #require(controller.layout.scrollerWidth == gutter)
+            try await setStyle(style, on: scroll, in: controller)
             let initial = window.frame
             scroll.contentView.scroll(to: NSPoint(x: 0, y: 300))
             try #require(scroll.contentView.bounds.minY == 300)
@@ -176,26 +262,30 @@ struct WorkspaceViewControllerTests {
         #expect(!second.controller.layout.inspectorVisible)
     }
 
-    @Test func refusedWindowExpansionRollsBackAndReportsFailure() {
+    @Test(arguments: [480.0, 1140.0])
+    func refusedWindowExpansionRollsBackAndReportsFailure(editorWidth: Double) {
         final class FixedWidthWindow: NSWindow {
             override func setFrame(_ frame: NSRect, display: Bool, animate: Bool) {
                 guard frame.width <= self.frame.width else { return }
                 super.setFrame(frame, display: display, animate: animate)
             }
         }
-        let window = FixedWidthWindow(contentRect: NSRect(x: 0, y: 0, width: 761, height: 600),
+        let initial = WorkspaceLayout(editorWidth: editorWidth)
+        let editor = NSViewController()
+        editor.view = NSView()
+        let window = FixedWidthWindow(contentRect: NSRect(x: 0, y: 0, width: initial.contentWidth, height: 600),
                                       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let controller = WorkspaceViewController(layout: WorkspaceLayout(editorWidth: 480),
+        let controller = WorkspaceViewController(layout: initial, editor: editor,
                                                   animationDuration: 0) { _ in
             NSRect(x: 0, y: 0, width: 1_800, height: 1_200)
         }
         window.contentViewController = controller
         #expect(!controller.toggle(.inspector))
         #expect(!controller.layout.inspectorVisible)
-        #expect(window.contentMinSize.width == 761)
-        #expect(controller.editorView.frame.width == 480)
+        #expect(window.contentMinSize.width == initial.minimumContentWidth)
+        #expect(controller.editorView.frame.width == initial.editorWidth)
         #expect(controller.canToggle(.navigator))
     }
 
@@ -245,6 +335,47 @@ struct WorkspaceViewControllerTests {
         #expect(controller.layout == original)
         #expect(fixture.window.styleMask.contains(.resizable))
         #expect(fixture.window.isMovable)
+    }
+
+    @Test func unsafeExpansionRespectsExternalMoveAndResize() throws {
+        let fixture = WorkspaceFixture(editorWidth: 480, screenWidth: 1200, animationDuration: 60)
+        defer { fixture.window.close() }
+        let controller = fixture.controller
+        try #require(controller.toggle(.inspector))
+        controller.advanceTransition(to: 0.25)
+        fixture.window.setFrame(NSRect(x: 300, y: 100, width: 850, height: 600), display: false)
+        controller.advanceTransition(to: 1)
+        #expect(!controller.isTransitioning)
+        #expect(!controller.layout.inspectorVisible)
+        #expect(fixture.contentWidth == 850)
+        #expect(controller.layout.contentWidth == fixture.contentWidth)
+        #expect(controller.editorView.frame.width == 569)
+    }
+
+    @Test(arguments: [WorkspacePane.navigator, .inspector])
+    func closingAfterWideningBothPanesStartsAtCurrentFrame(pane: WorkspacePane) throws {
+        let fixture = WorkspaceFixture(editorWidth: 1000, animationDuration: 60, navigatorVisible: false)
+        defer { fixture.window.close() }
+        let controller = fixture.controller
+        for side in [WorkspacePane.navigator, .inspector] {
+            try #require(controller.toggle(side))
+            controller.advanceTransition(to: 1)
+        }
+        fixture.window.setContentSize(NSSize(width: 1622, height: 600))
+        let initial = controller.layout
+        let frame = fixture.window.frame
+        try #require(initial.editorWidth == 1080)
+        try #require(controller.toggle(pane))
+        controller.advanceTransition(to: 0)
+        #expect(fixture.window.frame == frame)
+        for progress in [0.25, 0.5, 0.75, 1] {
+            controller.advanceTransition(to: progress)
+            #expect(controller.editorView.frame.width == initial.editorWidth)
+        }
+        #expect(fixture.contentWidth == initial.editorWidth + controller.layout.sidebarsWidth)
+        try #require(controller.toggle(pane == .navigator ? .inspector : .navigator))
+        controller.advanceTransition(to: 1)
+        #expect(fixture.contentWidth == 1200)
     }
 
     @Test func screenChangeDuringAnimationCancelsUnsafeExpansion() throws {
@@ -660,6 +791,11 @@ struct WorkspaceViewControllerTests {
         for _ in 0..<3 {
             try #require(controller.toggle(pane))
             for progress in [0.0, 0.25, 0.5, 0.75, 1] { controller.advanceTransition(to: progress) }
+            // AppKit may round the hidden window up. A height-only resize must
+            // not turn that rounding difference into a manual width adjustment.
+            var taller = fixture.window.frame
+            taller.size.height += 5
+            fixture.window.setFrame(taller, display: false)
             #expect(!controller.layout.isVisible(pane))
             #expect(!controller.isTransitioning)
             #expect(abs(fixture.contentWidth - controller.layout.contentWidth) <= 1)
@@ -667,7 +803,8 @@ struct WorkspaceViewControllerTests {
             try #require(controller.toggle(pane))
             for progress in [0.0, 0.25, 0.5, 0.75, 1] { controller.advanceTransition(to: progress) }
             #expect(controller.layout == resized)
-            #expect(fixture.window.frame == originalFrame)
+            #expect(fixture.window.frame.width == originalFrame.width)
+            #expect(fixture.window.frame.origin == originalFrame.origin)
         }
     }
 

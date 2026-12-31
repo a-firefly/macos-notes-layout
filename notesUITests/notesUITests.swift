@@ -1,10 +1,30 @@
-import Foundation
+import AppKit
 import Testing
 import XCUIAutomation
 
 @MainActor
 @Suite(.serialized)
 struct notesUITests {
+    private func visibleScreen(of window: XCUIElement) throws -> CGRect {
+        // XCUI uses the top-left of the primary screen. AppKit uses its bottom-left.
+        let frame = window.frame
+        let screens = NSScreen.screens
+        let top = try #require(screens.first).frame.maxY
+        let center = CGPoint(x: frame.midX, y: top - frame.midY)
+        return try #require(screens.first { $0.frame.contains(center) }).visibleFrame
+    }
+
+    private func resize(_ window: XCUIElement, to width: CGFloat) throws {
+        let frame = window.frame
+        let screen = try visibleScreen(of: window)
+        let target = min(width, max(frame.width, screen.maxX - frame.minX))
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+        let destination = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: target, dy: 0))
+        edge.click(forDuration: 0.2, thenDragTo: destination)
+        try #require(abs(window.frame.width - target) <= 30)
+    }
+
     @Test func toolbarTracksReaderEdgesAndCenter() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleShowScrollBars", "WhenScrolling"]
@@ -17,10 +37,8 @@ struct notesUITests {
         let search = window.searchFields["noteSearch"]
         let details = window.buttons["showDetails"]
         let history = window.buttons["previousLocation"]
-        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-        let target = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-            .withOffset(CGVector(dx: 920, dy: 0))
-        edge.click(forDuration: 0.2, thenDragTo: target)
+        try resize(window, to: 920)
+        let canShowBoth = window.frame.width + 261 <= (try visibleScreen(of: window)).width
 
         func check(_ left: Bool, _ right: Bool) throws {
             let navigator = window.groups["navigator"]
@@ -36,11 +54,11 @@ struct notesUITests {
             #expect(nav.frame.minX - window.frame.minX < 120)
             #expect(window.frame.maxX - info.frame.maxX < 24)
             let gap = (right ? end : info.frame.minX) - details.frame.maxX
-            #expect((0...20).contains(gap))
+            #expect(right ? abs(gap - 8) <= 2 : (0...20).contains(gap))
             #expect(details.frame.width <= 40)
             if left {
                 #expect(history.isHittable)
-                #expect((0...20).contains(history.frame.minX - start))
+                #expect(abs(history.frame.minX - start - 8) <= 2)
             } else {
                 try #require(history.isHittable)
                 #expect((0...30).contains(history.frame.minX - nav.frame.maxX))
@@ -50,15 +68,43 @@ struct notesUITests {
         try check(true, false)
         info.click()
         try #require(info.wait(for: \.isEnabled, toEqual: true, timeout: 3))
-        try check(true, true)
-        nav.click()
-        try #require(nav.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        if canShowBoth {
+            try check(true, true)
+            nav.click()
+            try #require(nav.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        }
         try check(false, true)
         info.click()
         try #require(info.wait(for: \.isEnabled, toEqual: true, timeout: 3))
         try check(false, false)
         #expect(history.isHittable)
         #expect(search.frame.width < 240)
+    }
+
+    @Test func toolbarRestoresHistoryBeforeTitle() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleShowScrollBars", "WhenScrolling"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        try #require(window.waitForExistence(timeout: 5))
+        let navigator = window.buttons["toggleNavigator"]
+        navigator.click()
+        try #require(navigator.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        let history = window.buttons["previousLocation"]
+        let titles = window.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", "notes", "notes"))
+        let search = window.searchFields["noteSearch"]
+        for width: CGFloat in [740, 625, 520, 625, 740] {
+            try resize(window, to: width)
+            #expect(titles.count == (width == 740 ? 1 : 0))
+            #expect(history.exists == (width != 520))
+            #expect(window.buttons["nextLocation"].exists == history.exists)
+            #expect(search.isHittable)
+            #expect(abs(search.frame.midX - window.frame.midX) <= 2)
+            if history.exists {
+                #expect(window.buttons["nextLocation"].frame.maxX < search.frame.minX)
+            }
+        }
     }
 
     @Test(arguments: ["Always", "WhenScrolling"])
@@ -77,15 +123,6 @@ struct notesUITests {
         let titles = window.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", "notes", "notes"))
         let title = titles.firstMatch
 
-        func resizeWindow(to width: CGFloat) throws {
-            let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            let destination = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-                .withOffset(CGVector(dx: width, dy: 0))
-            edge.click(forDuration: 0.2, thenDragTo: destination)
-            // Only require the intended width range; alignment assertions
-            // below use actual control frames rather than the mouse target.
-            try #require((width - 30...width + 30).contains(window.frame.width))
-        }
         func expectAligned() throws {
             try #require(previous.exists || previous.waitForExistence(timeout: 3))
             try #require(next.exists || next.waitForExistence(timeout: 3))
@@ -100,16 +137,16 @@ struct notesUITests {
             #expect(!next.isEnabled)
             #expect(abs(search.frame.midX - (navigator.frame.maxX + window.frame.maxX) / 2) <= 2)
         }
-        try resizeWindow(to: 860)
+        try resize(window, to: 860)
         try expectAligned()
-        try resizeWindow(to: 1200)
+        try resize(window, to: 1200)
         try expectAligned()
 
         let divider = navigator.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
         divider.click(forDuration: 0.2, thenDragTo: divider.withOffset(CGVector(dx: 120, dy: 0)))
         try #require(abs(navigator.frame.width - 400) <= 1)
         try expectAligned()
-        try resizeWindow(to: 1000)
+        try resize(window, to: 1000)
         try expectAligned()
 
         let widenedDivider = navigator.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
@@ -129,11 +166,7 @@ struct notesUITests {
         defer { app.terminate() }
         let window = app.windows.firstMatch
         try #require(window.waitForExistence(timeout: 5))
-        let rightEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-        let narrower = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-            .withOffset(CGVector(dx: 900, dy: 0))
-        rightEdge.click(forDuration: 0.2, thenDragTo: narrower)
-        try #require(abs(window.frame.width - 900) <= 10)
+        try resize(window, to: 900)
         let button = window.buttons[pane == "navigator" ? "toggleNavigator" : "toggleInspector"]
         try #require(button.waitForExistence(timeout: 3))
         let panel = window.groups[pane]
@@ -189,6 +222,7 @@ struct notesUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleShowScrollBars", "WhenScrolling"]
         app.launch()
+        defer { app.terminate() }
         let window = app.windows.firstMatch
         try #require(window.waitForExistence(timeout: 5))
         let navigator = window.buttons["toggleNavigator"]
@@ -235,21 +269,27 @@ struct notesUITests {
         try #require(navigator.waitForExistence(timeout: 5))
         navigator.click()
         try #require(navigator.wait(for: \.isEnabled, toEqual: true, timeout: 3))
-        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-        let desired = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-            .withOffset(CGVector(dx: 1000, dy: 0))
-        edge.click(forDuration: 0.2, thenDragTo: desired)
+        try resize(window, to: 1000)
+        let screen = try visibleScreen(of: window)
 
         let note = window.descendants(matching: .any)["noteView"].firstMatch
         try #require(note.waitForExistence(timeout: 3))
         let original = window.frame
         let size = note.frame.size
         try #require(abs(size.width - 800) < 0.01)
-        for button in [window.buttons["toggleInspector"], navigator] {
+        let gutter = scrollerStyle == "Always"
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        for (button, extent) in [(window.buttons["toggleInspector"], 261), (navigator, 281)] {
+            if screen.width < size.width + 80 + gutter + CGFloat(extent) {
+                #expect(!button.isEnabled)
+                continue
+            }
             try #require(button.isEnabled)
             button.click()
             try #require(button.wait(for: \.isEnabled, toEqual: true, timeout: 3))
-            #expect(window.frame.minX == original.minX)
+            // Expansion can consume space to the left at the right screen edge.
+            let expectedX = max(screen.minX, min(original.minX, screen.maxX - window.frame.width))
+            #expect(abs(window.frame.minX - expectedX) <= 1)
             #expect(window.frame.width > original.width)
             #expect(abs(note.frame.width - size.width) < 0.01)
             #expect(abs(note.frame.height - size.height) < 0.01)

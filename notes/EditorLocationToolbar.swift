@@ -9,17 +9,17 @@ struct EditorLocationToolbar: View {
             HStack(spacing: 0) {
                 Button {} label: {
                     Label("Previous Location", systemImage: "chevron.left")
-                        .frame(width: 44, height: 24)
+                        .frame(width: ToolbarLayout.historyButtonWidth, height: 24)
                         .contentShape(Rectangle())
                 }
                 .help("Previous Location")
                 .accessibilityIdentifier("previousLocation")
                 Rectangle()
                     .fill(Color(nsColor: .separatorColor))
-                    .frame(width: 1, height: 14)
+                    .frame(width: ToolbarLayout.separatorWidth, height: 14)
                 Button {} label: {
                     Label("Next Location", systemImage: "chevron.right")
-                        .frame(width: 44, height: 24)
+                        .frame(width: ToolbarLayout.historyButtonWidth, height: 24)
                         .contentShape(Rectangle())
                 }
                 .help("Next Location")

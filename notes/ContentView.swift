@@ -4,7 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var workspace = WorkspaceViewController()
     @State private var searchText = ""
-    @State private var toolbarOrigin: CGFloat = 140
+    @State private var toolbarOrigin = ToolbarLayout.initialOrigin
 
     var body: some View {
         let toolbar = ToolbarLayout(width: workspace.displayedContentWidth,
@@ -94,7 +94,16 @@ struct ContentView: View {
 struct ToolbarLayout {
     static let toggleWidth: CGFloat = 36
     static let detailsWidth: CGFloat = 34
-    static let historyWidth: CGFloat = 89
+    static let historyButtonWidth: CGFloat = 44
+    static let separatorWidth: CGFloat = 1
+    static let historyWidth = historyButtonWidth * 2 + separatorWidth
+
+    // Compact macOS toolbar metrics in points. The first layout uses an
+    // estimate until ToolbarOriginReader reports the native leading items.
+    static let initialOrigin: CGFloat = 140
+    private static let trailingMargin: CGFloat = 4
+    private static let flexibleSpacerReserve: CGFloat = 68
+    private static let readerInset: CGFloat = 8
     static let titleWidth: CGFloat = 48
 
     let historyLeading: CGFloat
@@ -106,24 +115,21 @@ struct ToolbarLayout {
     let showsDetails: Bool
 
     init(width: CGFloat, navigator: CGFloat, inspector: CGFloat, origin: CGFloat) {
-        // The trailing toggle occupies 36 pt plus a 4 pt window margin.
-        let toggleExtent = Self.toggleWidth + 4
+        let toggleExtent = Self.toggleWidth + Self.trailingMargin
         let toggleLeading = width - origin - toggleExtent
-        historyLeading = max(0, navigator + 8 - origin)
-        detailsTrailing = max(12, inspector + 8 - toggleExtent)
+        historyLeading = max(0, navigator + Self.readerInset - origin)
+        detailsTrailing = max(12, inspector + Self.readerInset - toggleExtent)
         let detailsLeading = toggleLeading - detailsTrailing - Self.detailsWidth
         let center = (width + navigator - inspector) / 2 - origin
         let gap: CGFloat = 10
         let minimum: CGFloat = 120
         let left = center - historyLeading - gap
-        // Leave room for the native flexible spacer between toolbar groups.
-        let spacer: CGFloat = 68
-        let right = detailsLeading - center - spacer
+        let right = detailsLeading - center - Self.flexibleSpacerReserve
         showsDetails = right >= minimum / 2
         showsHistory = left >= minimum / 2 + Self.historyWidth
         showsTitle = left >= minimum / 2 + Self.historyWidth + Self.titleWidth
         let occupied = (showsHistory ? Self.historyWidth : 0) + (showsTitle ? Self.titleWidth : 0)
-        let radius = min(left - occupied, showsDetails ? right : toggleLeading - center - spacer)
+        let radius = min(left - occupied, showsDetails ? right : toggleLeading - center - Self.flexibleSpacerReserve)
         searchWidth = min(240, max(minimum, 2 * radius))
         searchLeading = center - searchWidth / 2
     }

@@ -70,9 +70,13 @@ final class WorkspacePaneAnimator {
         movedExternally || window.frame.minX != lastFrame.minX ? window.frame.minX : targetX
     }
 
+    func wasResizedExternally(in window: NSWindow) -> Bool {
+        window.frame.width != lastFrame.width
+    }
+
     func restoreFrame(in window: NSWindow) {
         var frame = window.frame
-        guard frame.width == lastFrame.width else { return }
+        guard !wasResizedExternally(in: window) else { return }
         if !movedExternally && frame.minX == lastFrame.minX { frame.origin.x = startFrame.minX }
         frame.size.width = startFrame.width
         if frame != window.frame { window.setFrame(frame, display: false, animate: false) }
@@ -82,7 +86,7 @@ final class WorkspacePaneAnimator {
 
     func advance(to progress: Double, window: NSWindow) -> Result {
         var frame = window.frame
-        guard frame.width == lastFrame.width else { return .resized }
+        guard !wasResizedExternally(in: window) else { return .resized }
         if frame.minX != lastFrame.minX { movedExternally = true }
 
         let t = min(1, max(0, progress))
@@ -101,7 +105,11 @@ final class WorkspacePaneAnimator {
         }
         lastFrame = window.frame
         guard t == 1 else { return .running }
-        guard abs(window.contentRect(forFrameRect: window.frame).width - target.contentWidth) <= 1 else {
+        // Only a fractional target can round up. A refused integer resize,
+        // even by one point, must restore the previous layout.
+        let actual = window.contentRect(forFrameRect: window.frame).width
+        let requested = target.contentWidth
+        guard actual >= requested, actual <= requested.rounded(.up) else {
             restoreFrame(in: window)
             return .rejected
         }

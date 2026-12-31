@@ -1,7 +1,7 @@
 import AppKit
 
 final class WorkspaceContainer: NSView {
-    var onResize: ((NSSize) -> Void)?
+    var onResize: ((NSSize, Bool) -> Void)?
     var onWindowDetach: (() -> Void)?
     var onWindowChange: ((NSWindow?) -> Void)?
     override var isFlipped: Bool { true }
@@ -17,8 +17,9 @@ final class WorkspaceContainer: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let previousWidth = bounds.width
         super.setFrameSize(newSize)
-        onResize?(newSize)
+        onResize?(bounds.size, bounds.width != previousWidth)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
