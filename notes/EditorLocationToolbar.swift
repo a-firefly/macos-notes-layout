@@ -1,25 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Align the location controls with the editor, while leaving the native window
-/// buttons and navigator toggle in their normal leading toolbar positions.
 struct EditorLocationToolbar: View {
-    let editorLeadingX: CGFloat
-    let maximumLeadingSpace: CGFloat
-    @State private var itemOriginX: CGFloat?
-
-    private var leadingSpace: CGFloat {
-        guard editorLeadingX > 0, let itemOriginX else { return 0 }
-        let alignment = editorLeadingX + 8 - itemOriginX
-        return max(0, min(alignment, maximumLeadingSpace))
-    }
+    let showsTitle: Bool
 
     var body: some View {
         HStack(spacing: 0) {
-            Color.clear
-                .frame(width: leadingSpace)
-                .accessibilityHidden(true)
-
             HStack(spacing: 0) {
                 Button {} label: {
                     Label("Previous Location", systemImage: "chevron.left")
@@ -28,11 +14,9 @@ struct EditorLocationToolbar: View {
                 }
                 .help("Previous Location")
                 .accessibilityIdentifier("previousLocation")
-
                 Rectangle()
                     .fill(Color(nsColor: .separatorColor))
                     .frame(width: 1, height: 14)
-
                 Button {} label: {
                     Label("Next Location", systemImage: "chevron.right")
                         .frame(width: 44, height: 24)
@@ -45,17 +29,22 @@ struct EditorLocationToolbar: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
             .glassEffect(.regular, in: .capsule)
+            if showsTitle {
+                Text("notes")
+                    .font(.headline)
+                    .lineLimit(1)
+                    .padding(.leading, 8)
+                    .frame(width: ToolbarLayout.titleWidth, alignment: .leading)
+                    .accessibilityIdentifier("workspaceTitle")
+            }
         }
         .fixedSize()
-        .background {
-            ToolbarOriginReader { itemOriginX = $0 }
-        }
     }
 }
 
 /// Use window coordinates rather than assuming a fixed width for traffic lights,
 /// toolbar margins, or other leading items. Moving any ancestor updates the origin.
-private struct ToolbarOriginReader: NSViewRepresentable {
+struct ToolbarOriginReader: NSViewRepresentable {
     let onChange: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> TrackingView {

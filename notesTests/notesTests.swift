@@ -133,3 +133,43 @@ struct WorkspaceLayoutTests {
         #expect(layout.contentWidth == 1_142)
     }
 }
+
+@MainActor
+struct ToolbarLayoutTests {
+    @Test func compressesSearchBeforeDroppingControls() {
+        func layout(_ width: CGFloat) -> ToolbarLayout {
+            ToolbarLayout(width: width, navigator: 0, inspector: 0, origin: 140)
+        }
+        #expect(layout(900).searchWidth == 240)
+        #expect(layout(694).showsTitle)
+        #expect(layout(694).searchWidth == 120)
+        #expect(!layout(693).showsTitle)
+        #expect(layout(598).showsHistory)
+        #expect(layout(598).searchWidth == 120)
+        #expect(!layout(597).showsHistory)
+        #expect(layout(480).showsDetails)
+    }
+
+    @Test func centeredAndClearOfNeighborsDuringPaneTransitions() {
+        for navigator: CGFloat in [0, 90.5, 220, 281, 400.25] {
+            for inspector: CGFloat in [0, 65.5, 261, 380] {
+                for reader: CGFloat in [480, 620, 880] {
+                    let width = navigator + reader + inspector
+                    let layout = ToolbarLayout(width: width, navigator: navigator, inspector: inspector, origin: 140)
+                    let start = layout.searchLeading
+                    let end = start + layout.searchWidth
+                    #expect(140 + (start + end) / 2 == navigator + reader / 2)
+                    #expect((120...240).contains(layout.searchWidth))
+                    #expect(start >= layout.historyLeading)
+                    if layout.showsHistory {
+                        let title: CGFloat = layout.showsTitle ? ToolbarLayout.titleWidth : 0
+                        #expect(start >= layout.historyLeading + ToolbarLayout.historyWidth + title + 10)
+                    }
+                    #expect(layout.showsDetails)
+                    let detailsStart = width - 140 - 40 - layout.detailsTrailing - ToolbarLayout.detailsWidth
+                    #expect(end + 10 <= detailsStart)
+                }
+            }
+        }
+    }
+}

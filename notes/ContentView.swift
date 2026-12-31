@@ -4,13 +4,18 @@ import SwiftUI
 struct ContentView: View {
     @State private var workspace = WorkspaceViewController()
     @State private var searchText = ""
+    @State private var toolbarOrigin: CGFloat = 140
 
     var body: some View {
-        let toolbar = ToolbarLayout(width: workspace.displayedContentWidth)
+        let toolbar = ToolbarLayout(width: workspace.displayedContentWidth,
+                                    navigator: workspace.navigatorExtent,
+                                    inspector: workspace.inspectorExtent,
+                                    origin: toolbarOrigin)
         WorkspaceView(controller: workspace)
             .frame(minWidth: workspace.minimumContentWidth, minHeight: 480)
             .ignoresSafeArea(.container)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .toolbar(removing: .title)
             .toolbar {
                 ToolbarItem(placement: .navigation) {
                     Button {
@@ -26,47 +31,57 @@ struct ContentView: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
 
-                if toolbar.showsHistory {
-                    ToolbarItem(placement: .navigation) {
-                        EditorLocationToolbar(editorLeadingX: workspace.navigatorExtent,
-                                              maximumLeadingSpace: toolbar.maximumLeadingSpace)
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                }
+                ToolbarItem(placement: .navigation) {
+                    ZStack(alignment: .leading) {
+                        ToolbarSearchField(text: $searchText,
+                                           showsPaneBackgrounds: workspace.showsToolbarPaneBackgrounds,
+                                           leftWidth: max(0, workspace.navigatorExtent - WorkspaceLayout.dividerWidth),
+                                           rightWidth: max(0, workspace.inspectorExtent - WorkspaceLayout.dividerWidth))
+                            .frame(width: toolbar.searchWidth, height: 22)
+                            .padding(.leading, toolbar.searchLeading)
 
-                ToolbarItem(placement: .principal) {
-                    ToolbarSearchField(text: $searchText,
-                                       showsPaneBackgrounds: workspace.showsToolbarPaneBackgrounds,
-                                       leftWidth: max(0, workspace.navigatorExtent - WorkspaceLayout.dividerWidth),
-                                       rightWidth: max(0, workspace.inspectorExtent - WorkspaceLayout.dividerWidth))
-                        .frame(width: toolbar.searchWidth, height: 22)
-                }
-
-                if toolbar.showsDetails {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {} label: {
-                            Label("查看详情", systemImage: "info.circle")
+                        if toolbar.showsHistory {
+                            EditorLocationToolbar(showsTitle: toolbar.showsTitle)
+                                .padding(.leading, toolbar.historyLeading)
                         }
-                        .buttonStyle(.glass)
-                        .padding(.trailing, 10)
-                        .help("查看详情")
-                        .accessibilityIdentifier("showDetails")
                     }
-                    .sharedBackgroundVisibility(.hidden)
-
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                    .fixedSize()
+                    .background { ToolbarOriginReader { toolbarOrigin = $0 } }
                 }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarSpacer(.flexible, placement: .primaryAction)
 
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        workspace.toggle(.inspector)
-                    } label: {
-                        Label(workspace.layout.inspectorVisible ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.right")
+                    HStack(spacing: toolbar.detailsTrailing) {
+                        if toolbar.showsDetails {
+                            Button {} label: {
+                                Label("查看详情", systemImage: "info.circle")
+                                    .frame(width: ToolbarLayout.detailsWidth, height: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular, in: .capsule)
+                            .help("查看详情")
+                            .accessibilityIdentifier("showDetails")
+                        }
+
+                        Button {
+                            workspace.toggle(.inspector)
+                        } label: {
+                            Label(workspace.layout.inspectorVisible ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.right")
+                                .frame(width: ToolbarLayout.toggleWidth, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular, in: .capsule)
+                        .help(workspace.toggleHelp(.inspector))
+                        .disabled(!workspace.canToggle(.inspector))
+                        .accessibilityIdentifier("toggleInspector")
                     }
-                    .buttonStyle(.glass)
-                    .help(workspace.toggleHelp(.inspector))
-                    .disabled(!workspace.canToggle(.inspector))
-                    .accessibilityIdentifier("toggleInspector")
+                    .fixedSize()
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -75,15 +90,43 @@ struct ContentView: View {
     }
 }
 
-/// Keep both pane toggles and search on the toolbar before allocating space
-/// for secondary controls and alignment with the editor.
-private struct ToolbarLayout {
-    let width: CGFloat
+/// Search and history use the navigation item’s origin. Details align from the right.
+struct ToolbarLayout {
+    static let toggleWidth: CGFloat = 36
+    static let detailsWidth: CGFloat = 34
+    static let historyWidth: CGFloat = 89
+    static let titleWidth: CGFloat = 48
 
-    var showsDetails: Bool { width >= 600 }
-    var showsHistory: Bool { width >= 750 }
-    var searchWidth: CGFloat { min(240, max(120, width - 450)) }
-    var maximumLeadingSpace: CGFloat { max(0, width - 770) }
+    let historyLeading: CGFloat
+    let detailsTrailing: CGFloat
+    let searchLeading: CGFloat
+    let searchWidth: CGFloat
+    let showsHistory: Bool
+    let showsTitle: Bool
+    let showsDetails: Bool
+
+    init(width: CGFloat, navigator: CGFloat, inspector: CGFloat, origin: CGFloat) {
+        // The trailing toggle occupies 36 pt plus a 4 pt window margin.
+        let toggleExtent = Self.toggleWidth + 4
+        let toggleLeading = width - origin - toggleExtent
+        historyLeading = max(0, navigator + 8 - origin)
+        detailsTrailing = max(12, inspector + 8 - toggleExtent)
+        let detailsLeading = toggleLeading - detailsTrailing - Self.detailsWidth
+        let center = (width + navigator - inspector) / 2 - origin
+        let gap: CGFloat = 10
+        let minimum: CGFloat = 120
+        let left = center - historyLeading - gap
+        // Leave room for the native flexible spacer between toolbar groups.
+        let spacer: CGFloat = 68
+        let right = detailsLeading - center - spacer
+        showsDetails = right >= minimum / 2
+        showsHistory = left >= minimum / 2 + Self.historyWidth
+        showsTitle = left >= minimum / 2 + Self.historyWidth + Self.titleWidth
+        let occupied = (showsHistory ? Self.historyWidth : 0) + (showsTitle ? Self.titleWidth : 0)
+        let radius = min(left - occupied, showsDetails ? right : toggleLeading - center - spacer)
+        searchWidth = min(240, max(minimum, 2 * radius))
+        searchLeading = center - searchWidth / 2
+    }
 }
 
 /// A native search control that stays visible in the editor's toolbar.
